@@ -5,10 +5,10 @@ hide:
 
 # headless-csms
 
-**A charge point management system in one binary.** `cpms` drives a single
+**A charge point management system in one binary.** `cpms` drives
 [OCPP](https://openchargealliance.org/protocols/open-charge-point-protocol/) charging
-station from the terminal and exposes it to a roaming partner over
-[OCPI 2.3.0](https://github.com/ocpi/ocpi/tree/release-2.3.0-bugfixes).
+stations (one or several, each with one or more EVSEs) from the terminal and exposes
+them to a roaming partner over [OCPI 2.3.0](https://github.com/ocpi/ocpi/tree/release-2.3.0-bugfixes).
 
 No database, no container, no web UI: one config file, one binary.
 
