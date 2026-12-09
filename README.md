@@ -1,12 +1,13 @@
 # headless-csms
 
-A terminal charge point management system for a single OCPP charging station.
+A terminal charge point management system for OCPP 1.6-J charging stations: one or several
+stations, each with one or more EVSEs, on a single listener.
 
 **Documentation: <https://wolffseb.github.io/headless-csms/>**
 
 `cpms` is one static binary that:
 
-- speaks **OCPP 1.6-J** to the station, so you can reserve a connector, redeem the
+- speaks **OCPP 1.6-J** to the stations, so you can reserve a connector, redeem the
   reservation with a known RFID tag, stop the session, unlock the cable, read power and
   current, and set charging limits;
 - exposes a minimal **OCPI 2.3.0 CPO** interface on the LAN (`versions`, `credentials`,
