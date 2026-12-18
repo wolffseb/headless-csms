@@ -135,6 +135,11 @@ type ReserveParams struct {
 	// ResponseRegistration is the OCPI partner registration ResponseURL came
 	// from, kept with the reservation (see core.Reservation).
 	ResponseRegistration time.Time
+	// Token and AuthorizationReference are the OCPI token of a RESERVE_NOW
+	// and the reference the eMSP gave; the session that redeems the
+	// reservation carries them (see core.Reservation).
+	Token                  *core.CdrToken
+	AuthorizationReference string
 }
 
 // Close refuses further reservations (ErrShuttingDown), then waits for the
@@ -235,6 +240,7 @@ func (s *Service) Reserve(ctx context.Context, p ReserveParams) (core.Reservatio
 		ResponseURL:       p.ResponseURL,
 		// Kept with the URL it belongs to.
 		ResponseRegistration: p.ResponseRegistration,
+		Token:                p.Token, AuthorizationReference: p.AuthorizationReference,
 	}
 	// An OCPI reservation_id we hold is replaced under the same OCPP id.
 	var (

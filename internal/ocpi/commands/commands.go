@@ -75,7 +75,12 @@ type Core interface {
 	Subscribe(name string) (<-chan core.Event, func())
 	Snapshot() core.Snapshot
 	ReservationByOCPIID(ocpiID string) (core.Reservation, bool)
-	AuthoriseTag(tag string, ttl time.Duration)
+	// GrantAuthorization makes the station accept a START_SESSION's tag for a
+	// while, and hands the token and authorization_reference to the session
+	// that follows.
+	GrantAuthorization(a core.Authorization, ttl time.Duration)
+	// Session is how STOP_SESSION finds the session by its OCPI id.
+	Session(id string) (core.Session, bool)
 }
 
 // Partner is the registered counterparty, whose response_urls get the results.
@@ -238,6 +243,9 @@ type body struct {
 	EVSEUID       string `json:"evse_uid"`
 	ConnectorID   string `json:"connector_id"`
 	SessionID     string `json:"session_id"`
+	// AuthorizationReference is optional on RESERVE_NOW and START_SESSION
+	// (mod_commands.asciidoc): the session and CDR it leads to carry it.
+	AuthorizationReference string `json:"authorization_reference"`
 
 	// registration is the partner registration the command arrived under,
 	// which its response_url belongs to.
@@ -245,9 +253,22 @@ type body struct {
 }
 
 // token is the part of OCPI's Token a command needs: the uid is what a charge
-// point identifies the token by, and becomes the OCPP idTag.
+// point identifies the token by, and becomes the OCPP idTag. The rest names
+// the token in the session (CdrToken).
 type token struct {
-	UID string `json:"uid"`
+	CountryCode string `json:"country_code"`
+	PartyID     string `json:"party_id"`
+	UID         string `json:"uid"`
+	Type        string `json:"type"`
+	ContractID  string `json:"contract_id"`
+}
+
+// cdrToken is the token as a session names it. A Token without all of
+// country_code, party_id, type and contract_id (they are required in OCPI)
+// still starts the session, but the session cannot be shared: see
+// core.Session.Token.
+func (t token) cdrToken() core.CdrToken {
+	return core.CdrToken{CountryCode: t.CountryCode, PartyID: t.PartyID, UID: t.UID, Type: t.Type, ContractID: t.ContractID}
 }
 
 // refusal is an answer given at once, before anything is sent to a station.
@@ -411,6 +432,7 @@ func (b *body) problem(command string) string {
 	for name, id := range map[string]string{
 		"reservation_id": b.ReservationID, "location_id": b.LocationID, "evse_uid": b.EVSEUID,
 		"connector_id": b.ConnectorID, "session_id": b.SessionID,
+		"authorization_reference": b.AuthorizationReference,
 	} {
 		if utf8.RuneCountInString(id) > maxOCPIIDLength {
 			return name + " is longer than 36 characters"
