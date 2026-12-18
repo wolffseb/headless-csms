@@ -76,7 +76,13 @@ type Reservation struct {
 	// that registration is the current one, so that it never goes to a former
 	// partner's URL with the current partner's token.
 	ResponseRegistration time.Time
-	Status               ReservationStatus
+	// Token is the OCPI token of the RESERVE_NOW that made the reservation,
+	// and AuthorizationReference the reference the eMSP gave with it. The
+	// session that redeems the reservation carries both. Nil/empty for a
+	// reservation that did not come with them.
+	Token                  *CdrToken
+	AuthorizationReference string
+	Status                 ReservationStatus
 }
 
 // reservation is a Reservation plus the expiry timer that only core sees.
@@ -169,6 +175,11 @@ func (s *Service) BeginReplacement(r Reservation) (Reservation, bool, error) {
 	old.stopTimer()
 	old.IDTag, old.ExpiresAt, old.Source, old.ResponseURL = r.IDTag, r.ExpiresAt, r.Source, r.ResponseURL
 	old.ResponseRegistration = r.ResponseRegistration
+	old.Token = clonePtr(r.Token)
+	// An absent reference is not a new one: the last given value stays.
+	if r.AuthorizationReference != "" {
+		old.AuthorizationReference = r.AuthorizationReference
+	}
 	old.CreatedAt = s.now()
 	old.Status = ReservationPending
 	out := old.Reservation
