@@ -61,6 +61,9 @@ ocpi:
   # characters. Optional: it defaults to location.name below, which is not
   # always the company's name and then has to fit in 100 characters too.
   # business_name: Example CPO GmbH
+  # The ISO 4217 currency of the sessions cpms reports to the partner
+  # (Session.currency). Optional, default EUR.
+  # currency: EUR
   push:
     # How long to wait after an EVSE's status changes before pushing it to the
     # partner. Changes inside the wait coalesce into one PATCH with the status

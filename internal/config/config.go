@@ -116,7 +116,10 @@ type OCPI struct {
 	// optional because location.name usually serves, but a location name
 	// ("Example Site") is not always the company's name.
 	BusinessName string `yaml:"business_name"`
-	Push         Push   `yaml:"push"`
+	// Currency is the ISO 4217 code of the currency of this CPO's sessions
+	// (Session.currency). Optional, default EUR.
+	Currency string `yaml:"currency"`
+	Push     Push   `yaml:"push"`
 }
 
 // OCPIBusinessName is the name we register under: ocpi.business_name, else
@@ -221,6 +224,8 @@ const (
 	DefaultOCPIBind          = "0.0.0.0:8080"
 	DefaultPushDebounce      = 500 * time.Millisecond
 	DefaultPushMaxRetries    = 5
+	// DefaultCurrency is ocpi.currency when it is left out.
+	DefaultCurrency = "EUR"
 )
 
 // EVSEByUID returns the configured EVSE with the given OCPI uid.
@@ -315,6 +320,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.OCPI.Push.Debounce.unset() {
 		c.OCPI.Push.Debounce.setDefault(DefaultPushDebounce)
+	}
+	if c.OCPI.Currency == "" {
+		c.OCPI.Currency = DefaultCurrency
 	}
 	if c.OCPI.Push.MaxRetries == 0 {
 		c.OCPI.Push.MaxRetries = DefaultPushMaxRetries
