@@ -364,8 +364,11 @@ credentials endpoint. `TOKEN_A` works again, so the partner can redo the handsha
 Dials a CSMS and behaves like a charging station. Does not need `cpms run` on the same
 host: point `--csms` anywhere. With several chargers in config, `--id` is required and picks
 that charger: its connectors default to that charger's EVSEs, for example
-`cpms simulate charger --id PRUESTEL_001`. Flags and scenarios:
-[Test with the simulator](../guides/simulator.md).
+`cpms simulate charger --id PRUESTEL_001`. An id that is not configured is accepted when
+`--csms` or `--connectors` is given, and is a typo otherwise. With `--stdin`, lines on
+standard input act as the driver: `tap`, `start`, `stop <connector> [tag]` and
+`unplug <connector>`, each answered with one line on standard output. Flags, scenarios and
+the input lines: [Test with the simulator](../guides/simulator.md).
 
 ---
 

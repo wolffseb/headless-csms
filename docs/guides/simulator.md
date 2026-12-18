@@ -34,9 +34,62 @@ With no flags it reads the same config and connects to the CSMS that `cpms run` 
 | `--reconnect` | off | Redials when the connection drops, instead of exiting. |
 | `--allow-foreign-tag` | off | Lets another tag start on a reserved connector. |
 | `--csms URL` | from `server.ocpp_bind` | The CSMS to dial. |
-| `--id`, `--connectors`, `--tag` | from config | Fake a different station. With several `chargers:` in config, `--id` is required and picks one: `cpms simulate charger --id PRUESTEL_001` gets that charger's EVSEs as connectors. |
+| `--id`, `--connectors`, `--tag` | from config | Fake a different station. With several `chargers:` in config, `--id` is required and picks one: `cpms simulate charger --id PRUESTEL_001` gets that charger's EVSEs as connectors. An id the config does not list is refused as a typo, unless `--csms` or `--connectors` is given: then it is a station of someone else's, with one connector unless `--connectors` says more. |
+| `--stdin` | off | Reads driver actions from standard input. See [Tap a card](#tap-a-card-and-plug-in). |
 | `--vendor`, `--model` | Alpitronic HYC300 | What `BootNotification` reports. |
 | `--log-level` | `info` | `debug`, `info`, `warn` or `error`. |
+
+## Tap a card and plug in
+
+Left alone, the station only starts a session when the CSMS sends `RemoteStartTransaction`.
+With `--stdin` it also takes the driver's part: type a line, or pipe a script in. Each
+line is one action, and the station answers with one line saying what happened.
+
+```sh
+cpms simulate charger --stdin
+tap 1 04A1B2C3D4        # Authorize, then start if the CSMS accepts the tag
+tap 1 NOBODY            # tap 1 NOBODY: authorize Invalid, refused: tag not authorized
+stop 1                  # stop 1: stopped transaction 1 (Local)
+```
+
+| Line | Sends | Notes |
+|---|---|---|
+| `tap <connector> [tag]` | `Authorize`, then `StatusNotification` Preparing and `StartTransaction` | Only an `Accepted` answer starts. Anything else leaves the connector as it was. |
+| `start <connector> [tag]` | `StatusNotification` Preparing and `StartTransaction`, no `Authorize` | A station that leaves the check to the CSMS. This is how a start with an unknown tag reaches it. |
+| `stop <connector> [tag]` | `StopTransaction`, reason `Local`, `idTag` the card | The session's own tag stops it. Another tag is checked with `Authorize`, and a refusal leaves the session running. Without a tag, the session's own. |
+| `unplug <connector>` | `StopTransaction`, reason `EVDisconnected` | |
+| `help` | | Lists the lines. Blank lines and lines starting with `#` are ignored. |
+
+The tag defaults to `--tag`, then `auth.default_id_tag`. A line waits for the station to
+be booted, so a script can be piped in at start-up. A bad line is reported and the next
+one still runs. At the end of input the station keeps running until Ctrl-C.
+
+A connector that already has a session, or is starting one, answers `refused: connector
+busy` without asking the CSMS. A reserved connector answers `refused: connector reserved
+for another idTag` for any tag but the reserved one, again without asking (OCPP 1.6
+§5.13). The reserved tag redeems the reservation: its `StartTransaction` carries
+`reservationId`. Sessions started this way stream meter values with `--meter-interval`
+exactly like remote ones.
+
+If the CSMS answers `StartTransaction` with an `idTagInfo.status` other than `Accepted`
+(`start` with an unknown tag does that), the station stops the session again with a
+`StopTransaction` of reason `DeAuthorized` and the transaction id the CSMS assigned, as a
+station with `StopTransactionOnInvalidId` true must (OCPP 1.6 §3.5.4). A
+`RemoteStartTransaction` the CSMS then refuses ends the same way.
+
+In Go tests, the same actions are methods on `simulator.Simulator`: `Tap`,
+`StartWithTag`, `StopWithTag` and `Unplug`. Each returns a result saying what the CSMS
+answered (`AuthorizeStatus`, `StartStatus`, `TransactionID`) or why the station refused by
+itself (`Refusal`); an error means the station could not try, for instance because it is
+not connected.
+
+## One session per connector
+
+A connector takes one start at a time. A `RemoteStartTransaction` on a connector that is
+charging, or that has accepted a start whose `StartTransaction` has not gone out yet, is
+`Rejected`, and the running session is left alone. For the same reason a `ReserveNow` on
+such a connector is answered `Occupied`, instead of being accepted and then making the
+station refuse its own start.
 
 ## Meter values
 
