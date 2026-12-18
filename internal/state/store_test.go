@@ -99,7 +99,7 @@ func TestEmptyListsAreWrittenAsArrays(t *testing.T) {
 	}
 
 	data := readFile(t, path)
-	for _, want := range []string{`"reservations": []`, `"transactions": []`, `"charging_profiles": []`, `"version": 3`} {
+	for _, want := range []string{`"reservations": []`, `"transactions": []`, `"charging_profiles": []`, `"version": 4`} {
 		if !strings.Contains(data, want) {
 			t.Errorf("file does not contain %s:\n%s", want, data)
 		}
@@ -258,7 +258,7 @@ func TestOpenRefusesANewerVersion(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "state.json")
-	const newer = `{"version": 4}`
+	const newer = `{"version": 5}`
 	writeFile(t, path, newer)
 
 	_, err := Open(path)
@@ -377,6 +377,9 @@ func full(at time.Time) State {
 			Source:               "ocpi",
 			ResponseURL:          "https://emsp.example/ocpi/2.3.0/commands/RESERVE_NOW/1",
 			ResponseRegistration: at.Add(-time.Hour),
+			Token: &CdrToken{CountryCode: "NL", PartyID: "ABC", UID: "04A1B2C3D4", Type: "RFID",
+				ContractID: "NL-ABC-C00001-X"},
+			AuthorizationReference: "auth-ref-42",
 		}},
 		Transactions: []Transaction{{
 			ID:            "1000",
@@ -387,6 +390,18 @@ func full(at time.Time) State {
 			MeterStart:    12345,
 			StartedAt:     at.Add(time.Minute),
 			ReservationID: 42,
+		}},
+		Sessions: []Session{{
+			ID: "1000", ChargePointID: "ALP-HYC-001", TransactionID: "1000", EVSEUID: "EVSE-1", ConnectorID: 1,
+			LocationID: "SITE-01", OCPIConnectorID: "1", Currency: "EUR",
+			Token: &CdrToken{CountryCode: "NL", PartyID: "ABC", UID: "04A1B2C3D4", Type: "RFID",
+				ContractID: "NL-ABC-C00001-X"},
+			AuthMethod: "COMMAND", AuthorizationReference: "auth-ref-42",
+			StartedAt: at.Add(time.Minute), EndedAt: at.Add(time.Hour), MeterStartWh: 12345, EnergyWh: 1500,
+			Status: "COMPLETED",
+			Periods: []SessionPeriod{{Start: at.Add(time.Minute),
+				Dimensions: []SessionDimension{{Type: "ENERGY", Volume: 1.5}}}},
+			LastUpdated: at.Add(time.Hour), BoundaryAt: at.Add(30 * time.Minute), BoundaryWh: 1500,
 		}},
 		NextChargingProfileID: 8,
 		ChargingProfiles: []ChargingProfile{{
@@ -513,7 +528,7 @@ func TestOpenMigratesVersion1(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := readFile(t, path)
-	for _, want := range []string{`"version": 3`, `"charging_profiles": []`, `"next_charging_profile_id": 3`, `"next_reservation_id": 4`} {
+	for _, want := range []string{`"version": 4`, `"charging_profiles": []`, `"next_charging_profile_id": 3`, `"next_reservation_id": 4`} {
 		if !strings.Contains(data, want) {
 			t.Errorf("migrated file lacks %s:\n%s", want, data)
 		}
@@ -522,7 +537,7 @@ func TestOpenMigratesVersion1(t *testing.T) {
 
 // A version 2 file has no reservations[].response_registration, which decodes
 // as the zero time; it keeps its reservations, and the next write is
-// version 3.
+// version 4.
 func TestOpenMigratesVersion2(t *testing.T) {
 	t.Parallel()
 
@@ -542,8 +557,8 @@ func TestOpenMigratesVersion2(t *testing.T) {
 `)
 	s := mustOpen(t, path)
 	st := s.Get()
-	if st.Version != 3 || Version != 3 {
-		t.Errorf("version = %d (const %d), want 3", st.Version, Version)
+	if st.Version != 4 || Version != 4 {
+		t.Errorf("version = %d (const %d), want 4", st.Version, Version)
 	}
 	if len(st.Reservations) != 1 || st.Reservations[0].ID != 3 ||
 		st.Reservations[0].ResponseURL != "https://emsp.example/result/r1" ||
@@ -556,7 +571,7 @@ func TestOpenMigratesVersion2(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := readFile(t, path)
-	for _, want := range []string{`"version": 3`, `"response_registration": "2030-01-01T00:00:00Z"`, `"next_charging_profile_id": 5`} {
+	for _, want := range []string{`"version": 4`, `"response_registration": "2030-01-01T00:00:00Z"`, `"next_charging_profile_id": 5`} {
 		if !strings.Contains(data, want) {
 			t.Errorf("migrated file lacks %s:\n%s", want, data)
 		}
@@ -566,7 +581,7 @@ func TestOpenMigratesVersion2(t *testing.T) {
 	}
 }
 
-// A version 1 file still opens and is written as version 3.
+// A version 1 file still opens and is written as version 4.
 func TestOpenWritesVersion1AsCurrent(t *testing.T) {
 	t.Parallel()
 
@@ -576,8 +591,70 @@ func TestOpenWritesVersion1AsCurrent(t *testing.T) {
 	if err := s.Update(func(st *State) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if data := readFile(t, path); !strings.Contains(data, `"version": 3`) {
-		t.Errorf("version 1 file rewritten without version 3:\n%s", data)
+	if data := readFile(t, path); !strings.Contains(data, `"version": 4`) {
+		t.Errorf("version 1 file rewritten without version 4:\n%s", data)
+	}
+}
+
+// A version 3 file has no sessions and no reservation token: it keeps
+// everything it had, reads as an empty session history, and is written as
+// version 4 with the new fields once they are used.
+func TestOpenMigratesVersion3(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "state.json")
+	writeFile(t, path, `{
+  "version": 3,
+  "next_reservation_id": 4,
+  "next_transaction_id": 9,
+  "next_remote_start_id": 2,
+  "next_charging_profile_id": 5,
+  "reservations": [{"id": 3, "charge_point_id": "cp1", "evse_uid": "EVSE-1", "id_tag": "TAG",
+    "expires_at": "2030-01-01T00:00:00Z", "created_at": "2029-12-31T00:00:00Z", "source": "ocpi"}],
+  "transactions": [{"id": "8", "charge_point_id": "cp1", "evse_uid": "EVSE-1", "connector_id": 1,
+    "id_tag": "TAG", "meter_start": 100, "started_at": "2029-12-31T01:00:00Z"}],
+  "charging_profiles": []
+}
+`)
+	s := mustOpen(t, path)
+	st := s.Get()
+	if st.Version != 4 || st.Sessions == nil || len(st.Sessions) != 0 {
+		t.Errorf("version 3 file read as version %d, sessions %v", st.Version, st.Sessions)
+	}
+	if len(st.Reservations) != 1 || st.Reservations[0].Token != nil || st.Reservations[0].AuthorizationReference != "" ||
+		len(st.Transactions) != 1 || st.NextTransactionID != 9 {
+		t.Errorf("version 3 file lost data: %+v", st)
+	}
+
+	started := time.Date(2030, 1, 1, 1, 0, 0, 0, time.UTC)
+	if err := s.Update(func(st *State) error {
+		st.Reservations[0].Token = &CdrToken{CountryCode: "NL", PartyID: "ABC", UID: "TAG", Type: "RFID", ContractID: "NL-ABC-C1"}
+		st.Reservations[0].AuthorizationReference = "ref-1"
+		st.Sessions = append(st.Sessions, Session{
+			ID: "8", ChargePointID: "cp1", TransactionID: "8", EVSEUID: "EVSE-1", Status: "ACTIVE",
+			StartedAt: started, LastUpdated: started,
+			Periods: []SessionPeriod{{Start: started, Dimensions: []SessionDimension{{Type: "ENERGY", Volume: 1.5}}}},
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"version": 4`, `"authorization_reference": "ref-1"`, `"contract_id": "NL-ABC-C1"`, `"volume": 1.5`} {
+		if data := readFile(t, path); !strings.Contains(data, want) {
+			t.Errorf("migrated file lacks %s:\n%s", want, data)
+		}
+	}
+	got := mustOpen(t, path).Get()
+	if len(got.Sessions) != 1 || got.Sessions[0].Periods[0].Dimensions[0].Volume != 1.5 ||
+		got.Reservations[0].Token == nil || got.Reservations[0].Token.ContractID != "NL-ABC-C1" {
+		t.Errorf("read back %+v", got)
+	}
+	// Get deep-copies: changing a copy does not reach the store.
+	got.Sessions[0].Periods[0].Dimensions[0].Volume = 99
+	got.Reservations[0].Token.UID = "X"
+	again := s.Get()
+	if again.Sessions[0].Periods[0].Dimensions[0].Volume != 1.5 || again.Reservations[0].Token.UID != "TAG" {
+		t.Errorf("Get leaked the store's session or token")
 	}
 }
 
