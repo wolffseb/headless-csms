@@ -635,3 +635,21 @@ func TestTokensNeverReachTheLog(t *testing.T) {
 		}
 	}
 }
+
+// types.asciidoc, DateTime: "string(25) following RFC 3339 ... in UTC ...
+// Fractional seconds MAY be used", and "2018-01-01T01:08:01.123Z" is an
+// example. FormatDateTimeMillis writes that, and what it writes parses back.
+func TestFormatDateTimeMillis(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2030, 1, 2, 4, 4, 5, 123_456_789, time.FixedZone("CET", 3600))
+	got := ocpi.FormatDateTimeMillis(at)
+	if got != "2030-01-02T03:04:05.123Z" || len(got) > 25 {
+		t.Errorf("FormatDateTimeMillis = %q", got)
+	}
+	if back, err := ocpi.ParseDateTime(got); err != nil || !back.Equal(at.Truncate(time.Millisecond)) {
+		t.Errorf("parsed back as %v, %v", back, err)
+	}
+	if got := ocpi.FormatDateTimeMillis(at.Truncate(time.Second)); got != "2030-01-02T03:04:05.000Z" {
+		t.Errorf("a whole second = %q", got)
+	}
+}
