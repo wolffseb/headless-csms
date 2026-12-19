@@ -90,17 +90,32 @@ Versions and credentials, Configuration Modules, carry none, as OCPI requires.
 
 ### Errors
 
+HTTP error statuses are for the transport layer only. [Status codes](https://github.com/ocpi/ocpi/blob/release-2.3.0-bugfixes/status_codes.asciidoc):
+"The transport layer ends after a message is correctly parsed into a (semantically unvalidated) JSON structure",
+and to a request that is valid JSON, addresses an existing resource and comes from an authenticated sender
+"an HTTP error status code MUST NOT be returned". Everything else that is wrong with such a request is HTTP 200
+with a 2xxx or 3xxx `status_code`.
+
 | HTTP | `status_code` | When |
 |---|---|---|
 | 200 | `1000` | Success |
-| 400 | `2001` | JSON that does not parse, invalid credentials, a malformed `date_from`/`date_to`, a negative `offset`, a `limit` below 1 |
+| 400 | `2001` | A body that is not one JSON value: not JSON, empty, or text after the value |
+| 200 | `2001` | Valid JSON that is not a valid object: a field of the wrong type, a missing or invalid field (credentials, commands, including a `response_url` that is not on the partner's host); a malformed `date_from`/`date_to`, a negative or non-numeric `offset`, a `limit` below 1 |
 | 401 | `2000` | Missing or wrong token |
-| 404 | `2003` | Unknown location, EVSE or connector, on a locations request |
+| 404 | `2003` | A `GET` of an unknown location, EVSE or connector |
+| 404 | `2000` | A path that is no OCPI endpoint |
+| 405 | `2000` | A method the endpoint does not have (locations: all but `GET`; commands: all but `POST`). Credentials: a method the registration state does not allow, as the specification says. Carries `Allow` |
+| 413 | `2000` | A body over 1 MiB, which is not read to its end |
 | 200 | `2003` | A command for a location that is not ours (the `CommandResponse` is in `data`) |
-| 405 | | Method not allowed in the current registration state |
 | 200 | `2000` | Credentials: another registration change is in progress; retry shortly |
+| 200 | `3000` | Credentials: the registration could not be stored |
 | 200 | `3001` | Credentials: cpms could not use the partner's API |
 | 200 | `3002` | Credentials: the partner offers no OCPI 2.3.0 |
+
+405, 404 for a path and 413 are readings, not specification text: the specification names 405 for
+credentials only, and 404 only for a `GET` of an object that does not exist. cpms takes the view that a
+method an endpoint does not define, a path that is no endpoint and a body too large to parse do not address an
+existing resource and have not been parsed into JSON.
 
 All codes: [OCPI status codes](https://github.com/ocpi/ocpi/blob/release-2.3.0-bugfixes/status_codes.asciidoc).
 

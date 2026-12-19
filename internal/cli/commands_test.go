@@ -359,8 +359,8 @@ func TestAFormerPartnerNeverGetsTheCurrentPartnersToken(t *testing.T) {
 	// shares. It sends a new command naming its own response_url: it is refused,
 	// not run, and B's token never reaches A.
 	status, env := post("RESERVE_NOW", reserveNowBody(cfg, emspA, "r2", "NL-ABC-C00012345"))
-	if status != http.StatusBadRequest || env["status_code"] != float64(2001) {
-		t.Errorf("RESERVE_NOW from the former partner: HTTP %d %v, want 400 and 2001", status, env)
+	if status != http.StatusOK || env["status_code"] != float64(2001) {
+		t.Errorf("RESERVE_NOW from the former partner: HTTP %d %v, want 200 and 2001", status, env)
 	}
 
 	if got := emspA.resultsAt("r1"); len(got) != 1 {
