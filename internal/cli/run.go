@@ -17,6 +17,7 @@ import (
 	"github.com/wolffseb/cli-cpms/internal/control/socket"
 	"github.com/wolffseb/cli-cpms/internal/core"
 	"github.com/wolffseb/cli-cpms/internal/ocpi"
+	ocpicdrs "github.com/wolffseb/cli-cpms/internal/ocpi/cdrs"
 	ocpicommands "github.com/wolffseb/cli-cpms/internal/ocpi/commands"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/credentials"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/locations"
@@ -248,7 +249,23 @@ func run(cmd *cobra.Command, cfg *config.Config, statePath, socketPath string, l
 		return err
 	}
 	sessionSender.Start(ctx)
+	// The CDR sender delivers the CDRs core seals when sessions complete, and
+	// picks up the ones a previous run left pending.
+	cdrSender, err := ocpicdrs.New(ocpicdrs.Options{Config: cfg, Core: svc, Registration: registrar, Log: logger})
+	if err != nil {
+		cancelRun()
+		commands.Close()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+		defer cancel()
+		_ = pusher.Wait(shutdownCtx)
+		_ = sessionSender.Wait(shutdownCtx)
+		_ = ocpiServer.Shutdown(shutdownCtx)
+		_ = server.Shutdown(shutdownCtx)
+		return err
+	}
+	cdrSender.Start(ctx)
 	ctl.AttachPush(pusher)
+	ctl.AttachCDRs(cdrSender)
 	ctl.Serve(ctx)
 
 	var startup []string
@@ -317,6 +334,9 @@ func run(cmd *cobra.Command, cfg *config.Config, statePath, socketPath string, l
 	}
 	if err := sessionSender.Wait(ocpiCtx); err != nil {
 		logger.Warn("the OCPI sessions push did not stop within the grace", "error", err)
+	}
+	if err := cdrSender.Wait(ocpiCtx); err != nil {
+		logger.Warn("the OCPI CDR sender did not stop within the grace", "error", err)
 	}
 	// Stop taking commands before the station connection goes away, so no
 	// command is half-sent into a closing socket.

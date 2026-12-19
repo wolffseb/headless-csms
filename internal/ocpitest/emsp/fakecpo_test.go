@@ -213,6 +213,10 @@ func (f *fakeCPO) callBack(versionsURL, token string) error {
 
 func (f *fakeCPO) serveLocations(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	if q.Get("answer400") != "" {
+		f.reply(w, r, true, http.StatusBadRequest, 2001, nil)
+		return
+	}
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	if limit <= 0 || limit > 2 {

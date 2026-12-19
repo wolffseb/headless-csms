@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -298,6 +299,59 @@ func (c *Config) validateOCPI(v *validator) {
 
 	if o.Push.MaxRetries < 0 {
 		v.add("ocpi.push.max_retries", "must not be negative, got %d", o.Push.MaxRetries)
+	}
+
+	if o.CDRs.MaxBackoff.unset() {
+		// A hand-built Config; the loader applies the default.
+		o.CDRs.MaxBackoff.setDefault(DefaultCDRMaxBackoff)
+	}
+	if positiveDuration(v, "ocpi.cdrs.max_backoff", &o.CDRs.MaxBackoff) && o.CDRs.MaxBackoff.dur < time.Second {
+		v.add("ocpi.cdrs.max_backoff", "must be at least 1s, the first wait, got %s", o.CDRs.MaxBackoff)
+	}
+	if o.CDRs.RequestTimeout.unset() {
+		o.CDRs.RequestTimeout.setDefault(DefaultCDRRequestTimeout)
+	}
+	positiveDuration(v, "ocpi.cdrs.request_timeout", &o.CDRs.RequestTimeout)
+	validateTariff(v, o.Tariff)
+}
+
+// maxTariffIDLen is Tariff.id, a CiString(36).
+const maxTariffIDLen = 36
+
+// validateTariff checks the static tariff: the limits of mod_tariffs.asciidoc
+// on what becomes a Tariff, and the ones of its arithmetic.
+func validateTariff(v *validator, t *Tariff) {
+	if t == nil {
+		return
+	}
+	if v.required("ocpi.tariff.id", t.ID) {
+		v.ciString("ocpi.tariff.id", t.ID, maxTariffIDLen)
+	}
+	for _, p := range []struct {
+		path string
+		d    *Decimal
+	}{
+		{"ocpi.tariff.energy_price", &t.EnergyPrice},
+		{"ocpi.tariff.time_price", &t.TimePrice},
+		{"ocpi.tariff.flat_fee", &t.FlatFee},
+		{"ocpi.tariff.vat", &t.VAT},
+	} {
+		if err := p.d.parse(); err != nil {
+			v.add(p.path, "%v", err)
+		} else if p.d.units < 0 {
+			v.add(p.path, "must not be negative, got %s", p.d.raw)
+		}
+	}
+	if t.VAT.units > 100*decimalScale {
+		v.add("ocpi.tariff.vat", "is a percentage, at most 100, got %s", t.VAT.raw)
+	}
+	// 0 only means unset in a hand-built Config; the loader applies the
+	// default. A negative step would make no sense in either.
+	if t.EnergyStepSize < 0 {
+		v.add("ocpi.tariff.energy_step_size", "must be at least 1 (Wh), got %d", t.EnergyStepSize)
+	}
+	if t.TimeStepSize < 0 {
+		v.add("ocpi.tariff.time_step_size", "must be at least 1 (seconds), got %d", t.TimeStepSize)
 	}
 }
 

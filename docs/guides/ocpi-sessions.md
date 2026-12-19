@@ -191,5 +191,5 @@ is a history. It is also what the Sessions sender interface (`GET` with `date_fr
   used: a session exists from the OCPP `StartTransaction`. In particular a
   **reservation does not create a Session** (`RESERVATION`), which the spec says a sender
   SHALL do: a reservation is not a transaction, and cpms has no session object before one.
-- `total_cost`, `meter_id` and charging preferences (`PUT .../charging_preferences`).
+- `total_cost` (it is in the [CDR](ocpi-cdrs.md) that follows), `meter_id` and charging preferences (`PUT .../charging_preferences`).
 - `cpms status` does not show the session push.

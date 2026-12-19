@@ -78,10 +78,11 @@ Also done, outside the numbered steps: meter readings, `cpms config set`, and
 [smart charging](guides/smart-charging.md).
 
 Also done: the OCPI [Sessions](guides/ocpi-sessions.md) push (sender, push model), and the
-[Tokens](guides/ocpi-tokens.md) receiver.
+[Tokens](guides/ocpi-tokens.md) receiver,
+the [CDRs](guides/ocpi-cdrs.md) push with one static tariff.
 
-**Out of scope for now:** the OCPI Booking module, CDRs, the Sessions sender interface
-(`GET`), tariffs, payment terminals, multiple OCPI versions, and any web UI.
+**Out of scope for now:** the OCPI Booking module, the Sessions and CDRs sender interfaces
+(`GET`), the Tariffs module and tariffs beyond the one static tariff, payment terminals, multiple OCPI versions, and any web UI.
 
 | | |
 |---|---|
