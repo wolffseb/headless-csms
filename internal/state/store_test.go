@@ -2,6 +2,7 @@ package state
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -103,7 +104,7 @@ func TestEmptyListsAreWrittenAsArrays(t *testing.T) {
 	}
 
 	data := readFile(t, path)
-	for _, want := range []string{`"reservations": []`, `"transactions": []`, `"charging_profiles": []`, `"version": 6`} {
+	for _, want := range []string{`"reservations": []`, `"transactions": []`, `"charging_profiles": []`, `"version": 7`} {
 		if !strings.Contains(data, want) {
 			t.Errorf("file does not contain %s:\n%s", want, data)
 		}
@@ -262,7 +263,7 @@ func TestOpenRefusesANewerVersion(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "state.json")
-	const newer = `{"version": 7}`
+	newer := fmt.Sprintf(`{"version": %d}`, Version+1)
 	writeFile(t, path, newer)
 
 	_, err := Open(path)
@@ -407,6 +408,13 @@ func full(at time.Time) State {
 			Periods: []SessionPeriod{{Start: at.Add(time.Minute),
 				Dimensions: []SessionDimension{{Type: "ENERGY", Volume: 1.5}}}},
 			LastUpdated: at.Add(time.Hour), BoundaryAt: at.Add(30 * time.Minute), BoundaryWh: 1500,
+		}},
+		Tokens: []Token{{
+			CountryCode: "NL", PartyID: "ABC", UID: "04A1B2C3D4", Type: "RFID", ContractID: "NL-ABC-C00001-X",
+			VisualNumber: "NL-ABC-0001", Issuer: "Example eMSP", GroupID: "GRP-1", Valid: true, Whitelist: "ALWAYS",
+			Language: "nl", DefaultProfileType: "GREEN",
+			EnergyContract: &EnergyContract{SupplierName: "Example Energy", ContractID: "E-1"},
+			LastUpdated:    at.Add(-time.Hour),
 		}},
 		CDRs: []CDR{{
 			ID: "1000-C", SessionID: "1000", CountryCode: "DE", PartyID: "EXA",
@@ -553,7 +561,7 @@ func TestOpenMigratesVersion1(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := readFile(t, path)
-	for _, want := range []string{`"version": 6`, `"charging_profiles": []`, `"next_charging_profile_id": 3`, `"next_reservation_id": 4`} {
+	for _, want := range []string{`"version": 7`, `"charging_profiles": []`, `"next_charging_profile_id": 3`, `"next_reservation_id": 4`} {
 		if !strings.Contains(data, want) {
 			t.Errorf("migrated file lacks %s:\n%s", want, data)
 		}
@@ -582,8 +590,8 @@ func TestOpenMigratesVersion2(t *testing.T) {
 `)
 	s := mustOpen(t, path)
 	st := s.Get()
-	if st.Version != 6 || Version != 6 {
-		t.Errorf("version = %d (const %d), want 6", st.Version, Version)
+	if st.Version != 7 || Version != 7 {
+		t.Errorf("version = %d (const %d), want 7", st.Version, Version)
 	}
 	if len(st.Reservations) != 1 || st.Reservations[0].ID != 3 ||
 		st.Reservations[0].ResponseURL != "https://emsp.example/result/r1" ||
@@ -596,7 +604,7 @@ func TestOpenMigratesVersion2(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := readFile(t, path)
-	for _, want := range []string{`"version": 6`, `"response_registration": "2030-01-01T00:00:00Z"`, `"next_charging_profile_id": 5`} {
+	for _, want := range []string{`"version": 7`, `"response_registration": "2030-01-01T00:00:00Z"`, `"next_charging_profile_id": 5`} {
 		if !strings.Contains(data, want) {
 			t.Errorf("migrated file lacks %s:\n%s", want, data)
 		}
@@ -616,8 +624,8 @@ func TestOpenWritesVersion1AsCurrent(t *testing.T) {
 	if err := s.Update(func(st *State) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if data := readFile(t, path); !strings.Contains(data, `"version": 6`) {
-		t.Errorf("version 1 file rewritten without version 6:\n%s", data)
+	if data := readFile(t, path); !strings.Contains(data, `"version": 7`) {
+		t.Errorf("version 1 file rewritten without version 7:\n%s", data)
 	}
 }
 
@@ -643,7 +651,7 @@ func TestOpenMigratesVersion3(t *testing.T) {
 `)
 	s := mustOpen(t, path)
 	st := s.Get()
-	if st.Version != 6 || st.Sessions == nil || len(st.Sessions) != 0 || st.CDRs == nil || len(st.CDRs) != 0 {
+	if st.Version != 7 || st.Sessions == nil || len(st.Sessions) != 0 || st.CDRs == nil || len(st.CDRs) != 0 {
 		t.Errorf("version 3 file read as version %d, sessions %v", st.Version, st.Sessions)
 	}
 	if len(st.Reservations) != 1 || st.Reservations[0].Token != nil || st.Reservations[0].AuthorizationReference != "" ||
@@ -664,7 +672,7 @@ func TestOpenMigratesVersion3(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"version": 6`, `"authorization_reference": "ref-1"`, `"contract_id": "NL-ABC-C1"`, `"volume": 1.5`} {
+	for _, want := range []string{`"version": 7`, `"authorization_reference": "ref-1"`, `"contract_id": "NL-ABC-C1"`, `"volume": 1.5`} {
 		if data := readFile(t, path); !strings.Contains(data, want) {
 			t.Errorf("migrated file lacks %s:\n%s", want, data)
 		}
@@ -702,7 +710,7 @@ func TestOpenMigratesVersion5(t *testing.T) {
 `)
 	s := mustOpen(t, path)
 	st := s.Get()
-	if st.Version != 6 || Version != 6 || st.CDRs == nil || len(st.CDRs) != 0 || len(st.Sessions) != 1 || st.NextTransactionID != 9 {
+	if st.Version != 7 || Version != 7 || st.CDRs == nil || len(st.CDRs) != 0 || len(st.Sessions) != 1 || st.NextTransactionID != 9 {
 		t.Errorf("version 5 file read as %+v", st)
 	}
 	at := time.Date(2030, 1, 1, 2, 0, 0, 0, time.UTC)
@@ -714,7 +722,7 @@ func TestOpenMigratesVersion5(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := readFile(t, path)
-	for _, want := range []string{`"version": 6`, `"cdrs": [`, `"state": "pending"`, `"id": "8"`} {
+	for _, want := range []string{`"version": 7`, `"cdrs": [`, `"state": "pending"`, `"id": "8"`} {
 		if !strings.Contains(data, want) {
 			t.Errorf("file lacks %s:\n%s", want, data)
 		}
@@ -757,13 +765,13 @@ func TestOpenMigratesVersion4(t *testing.T) {
 `)
 	s := mustOpen(t, path)
 	st := s.Get()
-	if st.Version != 6 || st.OCPI == nil || st.OCPI.TokenB != "tb" || st.OCPI.TokenC != "" {
+	if st.Version != 7 || st.OCPI == nil || st.OCPI.TokenB != "tb" || st.OCPI.TokenC != "" {
 		t.Fatalf("version 4 file read as %+v", st)
 	}
 	if err := s.Update(func(st *State) error { st.OCPI.TokenC = "generated"; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if data := readFile(t, path); !strings.Contains(data, `"version": 6`) || !strings.Contains(data, `"token_c": "generated"`) {
+	if data := readFile(t, path); !strings.Contains(data, `"version": 7`) || !strings.Contains(data, `"token_c": "generated"`) {
 		t.Errorf("written back:\n%s", data)
 	}
 }

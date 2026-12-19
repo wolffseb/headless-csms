@@ -46,7 +46,11 @@ import "time"
 // has none, which decodes as no CDRs: the migration is the same as from 1.
 // Sessions that completed before the upgrade have no CDR: a CDR is sealed
 // when a session completes.
-const Version = 6
+//
+// Version 7 added tokens (the OCPI Tokens module's cache of what the eMSP
+// pushed). An older file has none, which decodes as an empty cache: the
+// migration is the same as from 1.
+const Version = 7
 
 // State is the whole of state.json.
 type State struct {
@@ -77,6 +81,9 @@ type State struct {
 	// core.MaxSettledCDRs). They are kept because a CDR can be resent, can be
 	// credited, and is served to a partner that pulls them.
 	CDRs []CDR `json:"cdrs"`
+	// Tokens are the OCPI tokens the partner pushed, oldest write first (see
+	// core.MaxTokens).
+	Tokens []Token `json:"tokens"`
 }
 
 // OCPIRegistration is what the counterparty told us during the credentials
@@ -137,6 +144,31 @@ type CdrToken struct {
 	UID         string `json:"uid"`
 	Type        string `json:"type"`
 	ContractID  string `json:"contract_id"`
+}
+
+// Token is an OCPI Token the partner pushed, as the Tokens receiver stored
+// it. Optional fields without a value are left out.
+type Token struct {
+	CountryCode        string          `json:"country_code"`
+	PartyID            string          `json:"party_id"`
+	UID                string          `json:"uid"`
+	Type               string          `json:"type"`
+	ContractID         string          `json:"contract_id"`
+	VisualNumber       string          `json:"visual_number,omitempty"`
+	Issuer             string          `json:"issuer"`
+	GroupID            string          `json:"group_id,omitempty"`
+	Valid              bool            `json:"valid"`
+	Whitelist          string          `json:"whitelist"`
+	Language           string          `json:"language,omitempty"`
+	DefaultProfileType string          `json:"default_profile_type,omitempty"`
+	EnergyContract     *EnergyContract `json:"energy_contract,omitempty"`
+	LastUpdated        time.Time       `json:"last_updated"`
+}
+
+// EnergyContract is the OCPI EnergyContract of a Token.
+type EnergyContract struct {
+	SupplierName string `json:"supplier_name"`
+	ContractID   string `json:"contract_id,omitempty"`
 }
 
 // Session is an OCPI session, as core keeps it.
@@ -326,7 +358,7 @@ type ChargingPeriod struct {
 func empty() State {
 	return State{
 		Version: Version, Reservations: []Reservation{}, Transactions: []Transaction{},
-		ChargingProfiles: []ChargingProfile{}, Sessions: []Session{}, CDRs: []CDR{},
+		ChargingProfiles: []ChargingProfile{}, Sessions: []Session{}, CDRs: []CDR{}, Tokens: []Token{},
 	}
 }
 
@@ -351,6 +383,14 @@ func (s State) clone() State {
 		if r.Token != nil {
 			t := *r.Token
 			out.Reservations[i].Token = &t
+		}
+	}
+	out.Tokens = make([]Token, len(s.Tokens))
+	for i, t := range s.Tokens {
+		out.Tokens[i] = t
+		if t.EnergyContract != nil {
+			e := *t.EnergyContract
+			out.Tokens[i].EnergyContract = &e
 		}
 	}
 	if s.OCPI != nil {
@@ -428,6 +468,12 @@ func (s *State) normalize() {
 		for j := range c.Periods {
 			c.Periods[j].Start = c.Periods[j].Start.UTC()
 		}
+	}
+	if s.Tokens == nil {
+		s.Tokens = []Token{}
+	}
+	for i := range s.Tokens {
+		s.Tokens[i].LastUpdated = s.Tokens[i].LastUpdated.UTC()
 	}
 	if s.OCPI != nil {
 		s.OCPI.RegisteredAt = s.OCPI.RegisteredAt.UTC()

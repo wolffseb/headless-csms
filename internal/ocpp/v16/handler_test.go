@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"strconv"
 	"testing"
 	"time"
 
@@ -314,9 +315,40 @@ func TestStartTransactionRefusesUnknownTag(t *testing.T) {
 		t.Errorf("status = %q, want Invalid", conf.IDTagInfo.Status)
 	}
 
+	// OCPP 1.6 has the CSMS assign a transaction id whatever it says about the
+	// tag: the station's StopTransaction for it (reason DeAuthorized) names
+	// it. 0 would make every refused start share one id (issue #44).
+	if conf.TransactionID < 1 {
+		t.Errorf("transactionId = %d, want a real one", conf.TransactionID)
+	}
+	// It is recorded as a transaction that never ran: closed, refused, and
+	// without a session.
 	snap, _ := svc.Snapshot().ChargePoint(testCP)
-	if len(snap.Transactions) != 0 {
-		t.Error("a refused transaction must not be recorded")
+	if len(snap.Transactions) != 1 || !snap.Transactions[0].Refused || snap.Transactions[0].Active() ||
+		snap.Transactions[0].ID != strconv.Itoa(conf.TransactionID) {
+		t.Errorf("transactions = %+v, want the refused one, closed", snap.Transactions)
+	}
+	if got := svc.Sessions(); len(got) != 0 {
+		t.Errorf("a refused transaction has sessions %+v", got)
+	}
+	if len(svc.ActiveTransactions("EVSE-1")) != 0 {
+		t.Error("a refused transaction is active")
+	}
+
+	// The station ends it, and that is matched, not "unknown".
+	call[v16.StopTransactionConf](t, h, v16.ActionStopTransaction, v16.StopTransactionReq{
+		TransactionID: conf.TransactionID, MeterStop: 0, Reason: "DeAuthorized",
+	})
+	if got := svc.Sessions(); len(got) != 0 {
+		t.Errorf("the stop of a refused transaction made sessions %+v", got)
+	}
+
+	// Two refusals are two ids.
+	again := call[v16.StartTransactionConf](t, h, v16.ActionStartTransaction, v16.StartTransactionReq{
+		ConnectorID: 1, IDTag: "DEADBEEF",
+	})
+	if again.TransactionID == conf.TransactionID || again.TransactionID < 1 {
+		t.Errorf("second refusal got transactionId %d after %d", again.TransactionID, conf.TransactionID)
 	}
 }
 

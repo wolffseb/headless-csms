@@ -126,11 +126,14 @@ with what reference it was authorised. They are taken, later steps replacing ear
 1. The **`RESERVE_NOW`** a reservation was made with: its token, its
    `authorization_reference`, `COMMAND`. Kept in `state.json` with the reservation.
 2. A **`START_SESSION`** for the tag on the EVSE, or any other eMSP authorization for it
-   (real-time authorization will use the same hook): its token, its reference if it gave
+   (a [real-time authorization](ocpi-tokens.md#real-time-authorization) uses the same hook, with
+   `AUTH_REQUEST`; it holds for two minutes instead of 15): its token, its reference if it gave
    one, and its method. Within 15 minutes, used once. OCPP 1.6 has no id that ties a remote
    start to its `StartTransaction`, so tag and EVSE are what is matched.
-3. If neither named a token, the **token resolver** of core, for tokens the eMSP pushed
-   (none is set yet).
+3. If neither named a token, the **token the eMSP pushed** for the tag ([Tokens](ocpi-tokens.md)):
+   an RFID token whose `uid` is the tag, as `cdr_token`, with `auth_method` `WHITELIST`
+   (cpms asked nobody) and no reference. Then the **token resolver** of core, a hook that
+   nothing sets today.
 
 ### Sessions without an eMSP token
 
