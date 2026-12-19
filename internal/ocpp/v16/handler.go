@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -150,6 +151,45 @@ func (h *Handler) startTransaction(ctx context.Context, cpID string, payload jso
 		return nil, rpcErr
 	}
 
+	// The station's own timestamp is what identifies a message it sends again.
+	at, stamped := h.now(), false
+	if t, err := time.Parse(time.RFC3339, req.Timestamp); err == nil {
+		at, stamped = t, true
+	}
+	start := core.TransactionStart{
+		ConnectorID: req.ConnectorID,
+		IDTag:       req.IDTag,
+		MeterStart:  req.MeterStart,
+		At:          at,
+	}
+	if req.ReservationID != nil {
+		start.ReservationID = *req.ReservationID
+	}
+
+	// The same StartTransaction again, because the answer to the first never
+	// reached the station: it gets the first one's id and answer, and nothing
+	// is recorded twice.
+	if stamped {
+		if dup, found := h.core.DuplicateStart(cpID, start); found {
+			h.core.Seen(cpID)
+			h.log.Warn("the station sent a StartTransaction again; answering with the transaction it already has",
+				"charge_point", cpID, "transaction_id", dup.ID, "id_tag", req.IDTag, "timestamp", req.Timestamp)
+			txID, _ := strconv.Atoi(dup.ID)
+			if dup.Refused {
+				return StartTransactionConf{TransactionID: txID, IDTagInfo: IDTagInfo{Status: AuthInvalid}}, nil
+			}
+			// What the first answer said cannot be said again exactly: the
+			// tag's end may have moved. A tag that is no longer vouched for
+			// is Accepted until now, which the station's cache lets lapse at
+			// once: the transaction exists, so the answer cannot be no.
+			ok, until := h.core.TagAuthorisation(req.IDTag)
+			if !ok {
+				until = h.now()
+			}
+			return StartTransactionConf{TransactionID: txID, IDTagInfo: acceptedUntil(until)}, nil
+		}
+	}
+
 	// A tag nobody vouches for, and the partner does not allow, is refused
 	// with an Invalid idTagInfo rather than a CALLERROR: the message was
 	// perfectly well formed, the answer is just no.
@@ -164,22 +204,13 @@ func (h *Handler) startTransaction(ctx context.Context, cpID string, payload jso
 	// one replayed after an outage) names it. So a refusal gets an id too,
 	// and is recorded as a transaction that never ran.
 	txID := h.core.NextTransactionID()
-	start := core.TransactionStart{
-		ID:          strconv.Itoa(txID),
-		ConnectorID: req.ConnectorID,
-		IDTag:       req.IDTag,
-		MeterStart:  req.MeterStart,
-		At:          parseTime(req.Timestamp, h.now()),
-	}
+	start.ID = strconv.Itoa(txID)
 	if !ok {
 		h.core.Seen(cpID)
 		h.core.RefuseTransaction(cpID, start)
 		h.log.Warn("refusing transaction for unknown id tag", "charge_point", cpID, "id_tag", req.IDTag,
 			"transaction_id", txID)
 		return StartTransactionConf{TransactionID: txID, IDTagInfo: IDTagInfo{Status: AuthInvalid}}, nil
-	}
-	if req.ReservationID != nil {
-		start.ReservationID = *req.ReservationID
 	}
 	h.core.StartTransaction(cpID, start)
 
@@ -215,9 +246,15 @@ func (h *Handler) stopTransaction(cpID string, payload json.RawMessage) (any, *o
 	}
 	if !ok {
 		// The spec has no way to say "no such transaction" here, and refusing
-		// the message would make the charger retry forever. Log and accept.
-		h.log.Warn("stop for unknown transaction",
-			"charge_point", cpID, "transaction_id", req.TransactionID)
+		// the message would make the charger retry forever, so it is
+		// accepted. Nothing is recorded: cpms never saw the transaction start
+		// (it ran while cpms had no state, or the start was never delivered),
+		// so there is no Session to complete, and a Session or CDR made from a
+		// stop alone would have no start time, token or EVSE: made-up data.
+		// What the station reported is only in this log line (#44, gap 3).
+		h.log.Warn("stop for unknown transaction; accepted, and nothing recorded",
+			"charge_point", cpID, "transaction_id", req.TransactionID,
+			"meter_stop", req.MeterStop, "timestamp", req.Timestamp, "reason", req.Reason, "id_tag", req.IDTag)
 	}
 	return StopTransactionConf{}, nil
 }
@@ -228,16 +265,31 @@ func (h *Handler) meterValues(cpID string, payload json.RawMessage) (any, *ocpp.
 		return nil, rpcErr
 	}
 
-	reading, skipped := meterReading(req.MeterValue, h.now())
-	for _, why := range skipped {
-		h.log.Warn("skipping a meter value cpms cannot read",
-			"charge_point", cpID, "connector_id", req.ConnectorID, "value", why)
-	}
 	var txID string
 	if req.TransactionID != nil {
 		txID = strconv.Itoa(*req.TransactionID)
 	}
-	h.core.RecordMeterValues(cpID, req.ConnectorID, txID, reading)
+	// meterValue is a list: a station that was offline may batch what it
+	// sampled. Each entry is a reading with its own time, which closes a
+	// charging period of its own, so every one is recorded, oldest first (the
+	// specification does not order them, and a period starts where the
+	// previous one ended).
+	values := slices.Clone(req.MeterValue)
+	now := h.now()
+	slices.SortStableFunc(values, func(a, b MeterValue) int {
+		return parseTime(a.Timestamp, now).Compare(parseTime(b.Timestamp, now))
+	})
+	if len(values) == 0 {
+		values = []MeterValue{{}}
+	}
+	for _, mv := range values {
+		reading, skipped := meterReading([]MeterValue{mv}, now)
+		for _, why := range skipped {
+			h.log.Warn("skipping a meter value cpms cannot read",
+				"charge_point", cpID, "connector_id", req.ConnectorID, "value", why)
+		}
+		h.core.RecordMeterValues(cpID, req.ConnectorID, txID, reading)
+	}
 	return emptyConf{}, nil
 }
 

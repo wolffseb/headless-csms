@@ -309,3 +309,80 @@ func TestReservedSessionsAreNotCountedAsCompletedWhenPruning(t *testing.T) {
 		t.Errorf("the reserved session was pruned or changed: %+v", se)
 	}
 }
+
+// A reservation cpms had already ended can still be redeemed by a station that
+// was offline: its StartTransaction names the reservation (#44, gap 4). The
+// reservation's own Session is COMPLETED, and a completed Session does not
+// come back, so the charging session is an ordinary new one: its own id, the
+// eMSP's token, and the reference of the RESERVE_NOW, so that it reaches the
+// partner and has a CDR.
+func TestReservationRedeemedAfterCpmsEndedIt(t *testing.T) {
+	t.Parallel()
+
+	ends := map[string]func(r *sessionRig, res core.Reservation){
+		"expired":   func(r *sessionRig, _ core.Reservation) { r.clk.Advance(31 * time.Minute) },
+		"timed out": func(r *sessionRig, res core.Reservation) { r.svc.EndReservation(res.ID, core.ReservationTimeout) },
+		"failed":    func(r *sessionRig, res core.Reservation) { r.svc.EndReservation(res.ID, core.ReservationFailed) },
+	}
+	for name, end := range ends {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newSessionRig(t, statetest.New(t))
+			res := r.reserveForSession(t, "EVSE-1", "res-L", "TAG-A", 30*time.Minute)
+			end(r, res)
+			if got := r.session(t, "RES-1"); name == "expired" && got.Status != core.SessionCompleted {
+				t.Fatalf("the reservation's session is %s, want COMPLETED", got.Status)
+			}
+
+			// The station redeems it offline and tells cpms afterwards.
+			r.svc.StartTransaction(testCP, core.TransactionStart{
+				ID: "7", ConnectorID: 1, IDTag: "TAG-A", MeterStart: 100, ReservationID: res.ID, At: r.clk.Now(),
+			})
+			se := r.session(t, "7")
+			tok := emspToken
+			tok.UID = "TAG-A"
+			if se.Status != core.SessionActive || se.Token == nil || *se.Token != tok ||
+				se.AuthMethod != core.AuthCommand || se.AuthorizationReference != "ref-res-L" || se.TransactionID != "7" {
+				t.Errorf("session = %+v (token %+v), want an ACTIVE one with the reservation's token and reference", se, se.Token)
+			}
+			if !se.Shareable() {
+				t.Error("the session cannot be sent to the partner")
+			}
+			if got := r.session(t, "RES-1"); name == "expired" && got.Status != core.SessionCompleted {
+				t.Errorf("the reservation's own session is %s, want it left COMPLETED", got.Status)
+			}
+		})
+	}
+
+	t.Run("a refused or consumed reservation is not remembered", func(t *testing.T) {
+		t.Parallel()
+		r := newSessionRig(t, statetest.New(t))
+		res := r.reserveForSession(t, "EVSE-1", "res-R", "TAG-A", 30*time.Minute)
+		r.svc.EndReservation(res.ID, core.ReservationRejected)
+		r.svc.StartTransaction(testCP, core.TransactionStart{
+			ID: "8", ConnectorID: 1, IDTag: "TAG-A", ReservationID: res.ID, At: r.clk.Now(),
+		})
+		if se := r.session(t, "8"); se.Token != nil {
+			t.Errorf("a rejected reservation lent its token: %+v", se.Token)
+		}
+	})
+
+	t.Run("another tag, EVSE or reservation id", func(t *testing.T) {
+		t.Parallel()
+		r := newSessionRig(t, statetest.New(t))
+		res := r.reserveForSession(t, "EVSE-1", "res-X", "TAG-A", 30*time.Minute)
+		r.svc.EndReservation(res.ID, core.ReservationTimeout)
+		for i, ts := range []core.TransactionStart{
+			{ConnectorID: 1, IDTag: "TAG-B", ReservationID: res.ID},
+			{ConnectorID: 2, IDTag: "TAG-A", ReservationID: res.ID},
+			{ConnectorID: 1, IDTag: "TAG-A", ReservationID: res.ID + 1},
+			{ConnectorID: 1, IDTag: "TAG-A"},
+		} {
+			ts.ID, ts.At = strconv.Itoa(20+i), r.clk.Now()
+			r.svc.StartTransaction(testCP, ts)
+			if se := r.session(t, ts.ID); se.Token != nil && se.AuthorizationReference != "" {
+				t.Errorf("start %+v took the reservation's token and reference: %+v", ts, se)
+			}
+		}
+	})
+}

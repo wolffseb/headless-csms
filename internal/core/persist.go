@@ -320,7 +320,7 @@ func (s *Service) loadSessionsLocked(st state.State, activeTx map[string]restore
 		if _, has := s.sessionByTx[key]; has {
 			continue
 		}
-		s.startSessionLocked(s.cps[r.cpID], r.tx, nil)
+		s.startSessionLocked(s.cps[r.cpID], r.tx, nil, nil)
 		changed = true
 	}
 	before := len(s.sessions)

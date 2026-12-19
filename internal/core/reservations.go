@@ -362,6 +362,7 @@ func (s *Service) ActiveReservation(evseUID string) (Reservation, bool) {
 func (s *Service) endLocked(r *reservation, reason string) []Event {
 	r.stopTimer()
 	delete(s.reservations, r.ID)
+	s.rememberEndedLocked(r.Reservation, reason)
 	e := Event{
 		Kind: EventReservationEnded, At: s.now(), ChargePointID: r.ChargePointID,
 		EVSEUID: r.EVSEUID, ReservationID: r.ID, IDTag: r.IDTag, Detail: reason,
@@ -373,6 +374,44 @@ func (s *Service) endLocked(r *reservation, reason string) []Event {
 		events = append(events, s.endReservationSessionLocked(r, reason)...)
 	}
 	return events
+}
+
+// endedKeep is how many ended reservations core remembers for a late
+// redemption.
+const endedKeep = 50
+
+// rememberEndedLocked keeps a reservation that ended while the station may
+// still hold it, with the eMSP token and authorization_reference it came with.
+// A station that was offline redeems it all the same, and its StartTransaction
+// names the reservation: the Session that follows is an ordinary new one (the
+// reservation's own is COMPLETED, and a completed Session does not come back),
+// but it belongs to the eMSP's token and carries the reference of the command,
+// or it would never reach the partner and have no CDR (#44, gap 4). A
+// reservation the station refused, or that a transaction consumed, is not held.
+func (s *Service) rememberEndedLocked(r Reservation, reason string) {
+	if r.Token == nil || reason == ReservationConsumed || reason == ReservationRejected {
+		return
+	}
+	s.ended = append(s.ended, r)
+	if len(s.ended) > endedKeep {
+		s.ended = s.ended[len(s.ended)-endedKeep:]
+	}
+}
+
+// endedReservationLocked finds the reservation a starting transaction says it
+// redeems among those that ended, newest first: it must be the one named, on
+// this charge point and EVSE, for the tag it was made for.
+func (s *Service) endedReservationLocked(cpID, evseUID string, t TransactionStart) *Reservation {
+	if t.ReservationID == 0 {
+		return nil
+	}
+	for i := len(s.ended) - 1; i >= 0; i-- {
+		r := s.ended[i]
+		if r.ID == t.ReservationID && r.ChargePointID == cpID && r.EVSEUID == evseUID && strings.EqualFold(r.IDTag, t.IDTag) {
+			return &r
+		}
+	}
+	return nil
 }
 
 // armLocked schedules a reservation's expiry.

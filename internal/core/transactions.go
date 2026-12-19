@@ -57,6 +57,41 @@ func (s *Service) NextRemoteStartID() (int, error) {
 	return id, nil
 }
 
+// DuplicateStart finds the transaction a station's StartTransaction is a
+// second delivery of.
+//
+// If the connection drops after cpms processed a StartTransaction but before
+// its answer arrived, the station sends the same bytes again once it is back
+// (OCPP 1.6 §3.7: a message is retried until it is answered). Treating that as
+// a new session would hand out a second id, end the first transaction as
+// superseded, and leave the partner with a bogus completed Session and CDR
+// besides the real one (#44, gap 5). So a start for the same connector, tag,
+// meterStart and station timestamp as a transaction cpms already holds
+// (running, ended, or refused) is that transaction. t.At must be the
+// station's own timestamp: without one nothing identifies the message, and
+// found is false.
+func (s *Service) DuplicateStart(cpID string, t TransactionStart) (tx Transaction, found bool) {
+	if t.At.IsZero() {
+		return Transaction{}, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	cp, ok := s.cps[cpID]
+	if !ok {
+		return Transaction{}, false
+	}
+	for _, old := range cp.transactions {
+		if !old.Active() && !old.Refused {
+			continue
+		}
+		if old.ConnectorID == t.ConnectorID && old.MeterStart == t.MeterStart &&
+			old.StartedAt.Equal(t.At) && strings.EqualFold(old.IDTag, t.IDTag) {
+			return *old, true
+		}
+	}
+	return Transaction{}, false
+}
+
 // StartTransaction records a session the station has started.
 //
 // If the session redeems a reservation, the reservation ends as consumed.
@@ -106,7 +141,7 @@ func (s *Service) StartTransaction(cpID string, t TransactionStart) Transaction 
 	}
 
 	var events []Event
-	var redeemed *Reservation
+	var redeemed, late *Reservation
 	s.txSeq++
 	tx := &Transaction{
 		ID: t.ID, EVSEUID: uid, ConnectorID: t.ConnectorID,
@@ -120,6 +155,13 @@ func (s *Service) StartTransaction(cpID string, t TransactionStart) Transaction 
 		res := r.Reservation
 		redeemed = &res
 		events = append(events, s.endLocked(r, ReservationConsumed)...)
+	} else if r := s.endedReservationLocked(cpID, uid, t); r != nil {
+		// A reservation cpms had already ended (its expiry passed, or its
+		// ReserveNow timed out) that the station held after all, and redeemed
+		// while offline. The session is the eMSP's: it carries the token.
+		s.log.Warn("a session redeems a reservation cpms had already ended",
+			"charge_point", cpID, "evse", uid, "reservation_id", r.ID)
+		late = r
 	} else if r := s.reservationOnEVSELocked(cpID, uid); r != nil {
 		s.log.Warn("a session started on a reserved EVSE with a tag other than the reserved one; the station has dropped or consumed the reservation, dropping it",
 			"charge_point", cpID, "evse", uid, "reservation_id", r.ID,
@@ -129,7 +171,7 @@ func (s *Service) StartTransaction(cpID string, t TransactionStart) Transaction 
 	cp.transactions[t.ID] = tx
 	cp.lastSeen = s.now()
 	out := *tx
-	_, sessionEvents := s.startSessionLocked(cp, tx, redeemed)
+	_, sessionEvents := s.startSessionLocked(cp, tx, redeemed, late)
 	s.mu.Unlock()
 
 	if err := s.persist(); err != nil {

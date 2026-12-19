@@ -53,6 +53,11 @@ without regard to case.
 holds one, cpms ends the old one itself (reason `Other`, with a warning in the log).
 Stations do this after a restart in which they forgot their session.
 
+**A start the station sends twice is one session.** If the connection drops after cpms processed a
+`StartTransaction` and before the answer arrived, the station sends it again; cpms answers with the
+transaction it already has, and does not end it as superseded. What else a station that was offline
+delivers is in [Sessions](ocpi-sessions.md#a-station-that-was-offline).
+
 ??? note "Two sessions on one EVSE in an old state.json"
     A `state.json` from an older cpms can still hold two sessions on one EVSE. `cpms stop`
     and `cpms limit set --purpose tx` then exit 1 and list both ids. Choose with `--tx ID`.

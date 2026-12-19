@@ -34,6 +34,13 @@ func TestRestartedStationStartingAgainCanBeStopped(t *testing.T) {
 	s.stopRun()
 	s.startRun()
 
+	// A station that restarted takes longer than a second to boot; the
+	// simulator does not. Two starts on one connector with the same tag, meter
+	// and whole-second timestamp are one resent message to cpms (#44, gap 5),
+	// so let the second pass, as it would.
+	for !time.Now().After(first.StartedAt.Add(time.Second)) {
+		time.Sleep(20 * time.Millisecond)
+	}
 	s.connect()
 	s.mustCPMS("start")
 	second := s.waitStatus("a second session", func(st socket.Status) bool {

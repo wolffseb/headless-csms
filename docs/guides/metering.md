@@ -81,3 +81,6 @@ the table it is on the station's line: `ALP-HYC-001  online  …  meter offered 
 - Readings live in memory only. They are dropped when the session stops or the station disconnects.
 - A `MeterValues` for a transaction that is not running on that EVSE (late, or replayed) is
   logged but not kept. One without a transaction is kept: that is clock-aligned data.
+- A `MeterValues` can carry several `meterValue` entries (a station that was offline may batch
+  them). Each is a reading with its own time and is recorded in time order, and each closes a
+  charging period of the [session](ocpi-sessions.md#kwh-and-charging_periods).
