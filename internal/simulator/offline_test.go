@@ -466,6 +466,12 @@ func TestOfflineStartWithAnUnknownTag(t *testing.T) {
 	rclk.Advance(time.Second)
 	waitFor(t, "the station to come back", func() bool { return r.core.IsOnline(testCP) && evsesAre(r, core.StatusAvailable) })
 
+	// The replay (StartTransaction, then StopTransaction) is processed after
+	// the station is back online.
+	waitFor(t, "the replayed session to reach the CSMS", func() bool {
+		snap, _ := r.core.Snapshot().ChargePoint(testCP)
+		return len(snap.Transactions) > 0
+	})
 	snap, _ := r.core.Snapshot().ChargePoint(testCP)
 	if len(snap.Transactions) != 1 {
 		t.Fatalf("the CSMS recorded %d transactions for the replayed session, want 1: %+v", len(snap.Transactions), snap.Transactions)
