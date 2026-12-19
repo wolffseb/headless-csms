@@ -10,7 +10,7 @@ Before a partner (an eMSP backend) can read your location, OCPI needs a
 |---|---|---|---|
 | `TOKEN_A` | You | `config.yaml` (`ocpi.token_a`) | The partner's first calls: versions and credentials only. |
 | `TOKEN_B` | The partner | `state.json` | cpms calling the partner. |
-| `TOKEN_C` | You | `config.yaml` (`ocpi.token_c`) | Everything the partner does after registering. |
+| `TOKEN_C` | cpms, new on every registration and update | `state.json` (or fixed: `ocpi.token_c`) | Everything the partner does after registering. |
 
 ## The handshake
 
@@ -107,21 +107,15 @@ not be told: that is a `warning:` on stderr. If the partner is registering at th
 the command waits up to `charger.call_timeout`, then exits 9 without changing anything.
 If the registration it waited for succeeds, that brand-new registration is the one cleared.
 
-!!! warning "Deviation from the spec: `TOKEN_C` does not change on `PUT`"
-    OCPI says the server must generate a new token when the partner `PUT`s its credentials.
-    cpms answers with the same `ocpi.token_c`, because its tokens live in `config.yaml`,
-    which it never writes.
+A `PUT` also hands the partner a new `TOKEN_C`; the old one stops working at once, as
+OCPI requires.
 
-    **To rotate it:** change `ocpi.token_c`, restart, run `cpms ocpi unregister`, and have
-    the partner register again.
-
-!!! warning "Rotate `TOKEN_C` when the partner changes"
-    `TOKEN_C` is the same for every registration. After `cpms ocpi unregister`, a former
-    partner that still has it can call everything `TOKEN_C` opens, such as the Locations
-    module and the commands. cpms only sends command results to the registered partner's
-    own hosts, so the former partner cannot be sent the new partner's `TOKEN_B`, but it can
-    still try to act on your chargers. Before another partner registers, change
-    `ocpi.token_c` and restart.
+!!! warning "Deviation from the spec when `ocpi.token_c` is set"
+    With `ocpi.token_c` in `config.yaml`, cpms hands out that token on every registration
+    and every `PUT`, where OCPI says the server must generate a new one. It is off by
+    default. While it is set, `TOKEN_C` is the same for every partner: after
+    `cpms ocpi unregister` a former partner that still has it can call everything
+    `TOKEN_C` opens. Change it and restart before another partner registers.
 
 ## Next
 

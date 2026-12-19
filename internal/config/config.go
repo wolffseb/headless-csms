@@ -96,10 +96,10 @@ func (c *Config) AcceptedIDTags() []string {
 
 // OCPI configures our CPO-side OCPI 2.3.0 interface.
 //
-// Two of the three OCPI tokens live here because they are ours to choose:
-// TokenA bootstraps the handshake and TokenC is what the counterparty uses
-// afterwards. The third (the counterparty's own token, which we use to call
-// them) is only known after registration and so lives in state.json.
+// TokenA bootstraps the handshake and is ours to choose, so it lives here.
+// TOKEN_C, what the counterparty uses afterwards, is generated per
+// registration and lives in state.json with the counterparty's own token,
+// unless TokenC fixes it.
 type OCPI struct {
 	CountryCode string `yaml:"country_code"`
 	PartyID     string `yaml:"party_id"`
@@ -108,9 +108,10 @@ type OCPI struct {
 	PublicBaseURL string `yaml:"public_base_url"`
 	// TokenA is handed to the counterparty out of band to start registration.
 	TokenA string `yaml:"token_a"`
-	// TokenC is what the counterparty authenticates with once registered.
-	// OCPI normally has the server generate this at handshake time; we take it
-	// from config instead so that config.yaml stays read-only.
+	// TokenC, when set, is the TOKEN_C handed out on every registration and
+	// update, instead of a newly generated one. That deviates from OCPI
+	// ("the server must generate a new credentials token") and is off by
+	// default; it is there for setups that want a TOKEN_C known in advance.
 	TokenC string `yaml:"token_c"`
 	// BusinessName is the business_details.name in our credentials. It is
 	// optional because location.name usually serves, but a location name
