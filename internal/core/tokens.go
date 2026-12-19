@@ -21,7 +21,7 @@ import (
 // written longest ago are forgotten (a station that sees one of them is then
 // asked about in real time, or refused, as for any unknown card). It keeps
 // state.json bounded.
-const MaxTokens = 10000
+const MaxTokens = 5000
 
 // TokenTypeRFID is the TokenType an OCPP idTag is matched against: an RFID
 // Token's uid is "the RFID hidden ID as read by the RFID reader"

@@ -33,6 +33,7 @@ nav = [
     { "Push status to the partner" = "guides/ocpi-push.md" },
     { "Push sessions to the partner" = "guides/ocpi-sessions.md" },
     { "Take commands from the partner" = "guides/ocpi-commands.md" },
+    { "Take tokens from the partner" = "guides/ocpi-tokens.md" },
     { "Runbook: HYC50 limit while reserved" = "guides/hyc50-runbook.md" },
   ] },
   { "Reference" = [

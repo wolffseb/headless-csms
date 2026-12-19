@@ -76,7 +76,8 @@ Built in tracked steps. Each lands as its own pull request.
 Also done, outside the numbered steps: meter readings, `cpms config set`, and
 [smart charging](guides/smart-charging.md).
 
-Also done: the OCPI [Sessions](guides/ocpi-sessions.md) push (sender, push model).
+Also done: the OCPI [Sessions](guides/ocpi-sessions.md) push (sender, push model), and the
+[Tokens](guides/ocpi-tokens.md) receiver.
 
 **Out of scope for now:** the OCPI Booking module, CDRs, the Sessions sender interface
 (`GET`), tariffs, payment terminals, multiple OCPI versions, and any web UI.

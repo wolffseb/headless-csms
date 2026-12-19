@@ -24,6 +24,7 @@ served cannot disagree. There is no TLS: this is a LAN tool, by decision.
 | `GET` | [`/2.3.0/locations/{location_id}`](#get-a-location) | C | One Location |
 | `GET` | [`/2.3.0/locations/{location_id}/{evse_uid}`](#get-an-evse) | C | One EVSE |
 | `GET` | [`/2.3.0/locations/{location_id}/{evse_uid}/{connector_id}`](#get-an-evse) | C | One Connector |
+| `GET` `PUT` `PATCH` | [`/2.3.0/tokens/{country_code}/{party_id}/{token_uid}`](#tokens) | C | The partner's tokens: read, create or replace, change |
 | `POST` | [`/2.3.0/commands/{command}`](#commands) | C | `RESERVE_NOW`, `CANCEL_RESERVATION`, `START_SESSION`, `STOP_SESSION`, `UNLOCK_CONNECTOR` |
 
 cpms also **calls the partner**: it sends every EVSE status change as a `PATCH` to the
@@ -88,6 +89,10 @@ Every answer is an [OCPI envelope](https://github.com/ocpi/ocpi/blob/release-2.3
 | 400 | `2001` | JSON that does not parse, invalid credentials, a malformed `date_from`/`date_to`, a negative `offset`, a `limit` below 1 |
 | 401 | `2000` | Missing or wrong token |
 | 404 | `2003` | Unknown location, EVSE or connector, on a locations request |
+| 404 | `2004` | Unknown token, on a tokens `GET` or `PATCH` |
+| 404 | `2000` | A tokens request for a party that is not an `EMSP` role of the registered partner |
+| 200 | `2001` | A tokens body that is JSON but not a valid Token, or does not match the URL, or a `PATCH` without `last_updated` |
+| 201 | `1000` | A token was created by `PUT` |
 | 200 | `2003` | A command for a location that is not ours (the `CommandResponse` is in `data`) |
 | 405 | | Method not allowed in the current registration state |
 | 200 | `2000` | Credentials: another registration change is in progress; retry shortly |
@@ -335,6 +340,25 @@ the command. The answer is a `CommandResponse`:
 A body that is not valid JSON, or lacks a field the command needs, is HTTP 400 with `2001`. So
 is one whose `response_url` is not on a host the registered partner gave at registration (its
 `versions` URL or an endpoint), with the same scheme and port.
+
+---
+
+## Tokens
+
+Spec: [Tokens module](https://github.com/ocpi/ocpi/blob/release-2.3.0-bugfixes/mod_tokens.asciidoc)
+(receiver interface). The full story, with what the station is told, is in
+[Take tokens from the partner](../guides/ocpi-tokens.md).
+
+```
+GET   /2.3.0/tokens/{country_code}/{party_id}/{token_uid}[?type={type}]
+PUT   /2.3.0/tokens/{country_code}/{party_id}/{token_uid}[?type={type}]
+PATCH /2.3.0/tokens/{country_code}/{party_id}/{token_uid}[?type={type}]
+```
+
+`country_code` and `party_id` are the partner's, as the Token's owner, and must be one of its
+`EMSP` roles. `type` is `RFID` unless given. `PUT` takes a whole Token and answers `201` (new)
+or `200` (replaced) with no `data`; `PATCH` takes the fields to change and must carry
+`last_updated`; `GET` answers the Token as stored.
 
 ---
 
