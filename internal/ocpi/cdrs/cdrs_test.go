@@ -3,6 +3,7 @@ package cdrs_test
 import (
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -408,6 +409,9 @@ func TestOneRequestAtATimePerCDR(t *testing.T) {
 	r := newRig(t)
 	r.register()
 	hold := make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(hold) }) }
+	t.Cleanup(release)
 	r.emsp.mu.Lock()
 	r.emsp.hold = hold
 	r.emsp.mu.Unlock()
@@ -423,7 +427,7 @@ func TestOneRequestAtATimePerCDR(t *testing.T) {
 	if n := len(r.emsp.got()); n != 1 {
 		t.Fatalf("%d requests while the first is unanswered, want 1", n)
 	}
-	close(hold)
+	release()
 	r.waitState("17", core.CDRAccepted)
 	r.quiet(1)
 }
@@ -462,6 +466,9 @@ func TestARequestCutShortByShutdownLeavesTheCDRUnconfirmed(t *testing.T) {
 	r := newRig(t)
 	r.register()
 	hold := make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(hold) }) }
+	t.Cleanup(release)
 	r.emsp.mu.Lock()
 	r.emsp.hold = hold
 	r.emsp.mu.Unlock()
@@ -470,7 +477,7 @@ func TestARequestCutShortByShutdownLeavesTheCDRUnconfirmed(t *testing.T) {
 	r.emsp.wait(1)
 
 	r.cancel()
-	close(hold)
+	release()
 	r.restart()
 	c := r.cdr("17")
 	if c.Send.State != core.CDRPending || !c.Send.Unconfirmed || c.Send.Attempts != 1 {

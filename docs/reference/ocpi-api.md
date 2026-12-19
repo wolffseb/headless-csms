@@ -45,7 +45,7 @@ Authorization: Token <base64 of the token>
 ```
 
 ```sh
-TOKEN_C=change-me-token-c   # ocpi.token_c from config.yaml
+TOKEN_C=...   # the token in cpms's answer to the credentials POST or PUT
 auth="Authorization: Token $(printf '%s' "$TOKEN_C" | base64 | tr -d '\n')"
 curl -s -H "$auth" http://127.0.0.1:8080/ocpi/2.3.0/locations
 ```
@@ -79,6 +79,13 @@ Every answer is an [OCPI envelope](https://github.com/ocpi/ocpi/blob/release-2.3
 
 `timestamp` is UTC and ends in `Z`. Every answer carries `X-Request-ID` and
 `X-Correlation-ID`: the ones the request sent, or fresh UUIDs.
+
+Answers of the Functional Modules (Locations, Commands) carry the routing headers
+`OCPI-from-country-code`/`OCPI-from-party-id` (cpms's `ocpi.country_code` and
+`ocpi.party_id`) and `OCPI-to-country-code`/`OCPI-to-party-id` (the party the request
+names in its `OCPI-from-*` headers, or else the registered partner's eMSP role). So do
+cpms's own calls to the partner's Functional Modules (status PATCHes, command results).
+Versions and credentials, Configuration Modules, carry none, as OCPI requires.
 
 ### Errors
 

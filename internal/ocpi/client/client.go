@@ -49,6 +49,10 @@ type Client struct {
 	http  *http.Client
 	token func() string
 	log   *slog.Logger
+	// route, when set, gives the routing headers of every call: the calls
+	// to a Functional Module carry them, those to a Configuration Module
+	// (versions, credentials) must not.
+	route func() (from, to ocpi.Party)
 }
 
 // New builds a Client.
@@ -71,6 +75,17 @@ func New(opts Options) *Client {
 func (c *Client) WithToken(token string) *Client {
 	cp := *c
 	cp.token = func() string { return token }
+	return &cp
+}
+
+// Routed returns a Client whose calls carry the routing headers
+// (transport_and_format.asciidoc § Message Routing Headers): "Direct request
+// ... TO: Receiving-party, FROM: Requesting-party". route is asked on every
+// call, because the partner can change. Use it only for calls to a
+// Functional Module.
+func (c *Client) Routed(route func() (from, to ocpi.Party)) *Client {
+	cp := *c
+	cp.route = route
 	return &cp
 }
 
@@ -176,6 +191,10 @@ func (c *Client) Do(ctx context.Context, method, url string, body any) (*Respons
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.route != nil {
+		from, to := c.route()
+		ocpi.SetRouting(req.Header, from, to)
 	}
 	// Functional modules are routed, so their calls carry the four routing
 	// headers; the configuration modules (credentials, versions) never do.

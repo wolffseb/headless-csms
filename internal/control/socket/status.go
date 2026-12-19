@@ -123,8 +123,12 @@ func BuildPushStatus(st push.Status) *PushStatus {
 	}
 }
 
-// BuildCDRStatus renders the CDR sender's health for status.
+// BuildCDRStatus renders the CDR sender's health for status. It is nil while
+// there is nothing to report: no CDR yet, so status looks as it always did.
 func BuildCDRStatus(st cdrs.Status) *CDRStatus {
+	if st.Pending == 0 && st.Rejected == 0 && st.LastSuccess.IsZero() && st.LastError == "" {
+		return nil
+	}
 	return &CDRStatus{
 		Pending: st.Pending, Rejected: st.Rejected,
 		LastSuccess: utcOrNil(st.LastSuccess),

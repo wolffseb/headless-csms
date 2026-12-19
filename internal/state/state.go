@@ -37,11 +37,16 @@ import "time"
 // the migration is the same as from 1. A transaction that is active in an
 // older file gets its session when core loads it.
 //
-// Version 5 added cdrs (the OCPI CDRs and their send state). A version 4 file
+// Version 5 added ocpi.token_c, the TOKEN_C cpms generated for the
+// registration. A version 4 file has none, which decodes as "", and a
+// registration without one accepts the configured ocpi.token_c as before: the
+// migration is the same as from 1.
+//
+// Version 6 added cdrs (the OCPI CDRs and their send state). A version 5 file
 // has none, which decodes as no CDRs: the migration is the same as from 1.
 // Sessions that completed before the upgrade have no CDR: a CDR is sealed
 // when a session completes.
-const Version = 5
+const Version = 6
 
 // State is the whole of state.json.
 type State struct {
@@ -77,12 +82,16 @@ type State struct {
 // OCPIRegistration is what the counterparty told us during the credentials
 // handshake.
 type OCPIRegistration struct {
-	RegisteredAt time.Time   `json:"registered_at"`
-	TokenB       string      `json:"token_b"` // theirs; we send it on every request to them
-	VersionsURL  string      `json:"versions_url"`
-	Version      string      `json:"version"` // e.g. "2.3.0"
-	Endpoints    []Endpoint  `json:"endpoints"`
-	Roles        []PartyRole `json:"roles"` // from their credentials object
+	RegisteredAt time.Time `json:"registered_at"`
+	TokenB       string    `json:"token_b"` // theirs; we send it on every request to them
+	// TokenC is ours, generated for this registration (and replaced on every
+	// update); the partner authenticates with it. Empty when cpms hands out
+	// the configured ocpi.token_c instead.
+	TokenC      string      `json:"token_c,omitempty"`
+	VersionsURL string      `json:"versions_url"`
+	Version     string      `json:"version"` // e.g. "2.3.0"
+	Endpoints   []Endpoint  `json:"endpoints"`
+	Roles       []PartyRole `json:"roles"` // from their credentials object
 }
 
 // Endpoint is one module endpoint the counterparty exposes.

@@ -236,7 +236,8 @@ type rig struct {
 	debounce time.Duration
 	timeout  time.Duration
 
-	logs *syncBuffer
+	logs   *syncBuffer
+	tokenC string
 
 	mu       sync.Mutex
 	backoffs []int
@@ -402,9 +403,14 @@ func (r *rig) call(method, token string, body any) (int, int) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var env struct {
-		StatusCode int `json:"status_code"`
+		Data       struct{ Token string } `json:"data"`
+		StatusCode int                    `json:"status_code"`
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&env)
+	// The TOKEN_C cpms generated for this registration is the one that works.
+	if env.Data.Token != "" {
+		r.tokenC = env.Data.Token
+	}
 	return resp.StatusCode, env.StatusCode
 }
 
@@ -430,7 +436,7 @@ func (r *rig) register() {
 // reregister is the partner updating its registration: PUT /credentials.
 func (r *rig) reregister() {
 	r.t.Helper()
-	httpStatus, code := r.call(http.MethodPut, r.cfg.OCPI.TokenC, r.partnerCredentials())
+	httpStatus, code := r.call(http.MethodPut, r.tokenC, r.partnerCredentials())
 	if httpStatus != http.StatusOK || code != 1000 {
 		r.t.Fatalf("PUT credentials: HTTP %d, status_code %d", httpStatus, code)
 	}

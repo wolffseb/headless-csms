@@ -53,10 +53,13 @@ ocpi:
   public_base_url: http://192.168.1.10:8080/ocpi
   # Handed to the counterparty out of band so they can start registration.
   token_a: "change-me-token-a"
-  # What the counterparty authenticates with once registered. OCPI normally
-  # has the server generate this during the handshake; we take it from config
-  # so this file stays read-only.
-  token_c: "change-me-token-c"
+  # What the counterparty authenticates with once registered (TOKEN_C) is
+  # generated anew on every registration and credentials update, as OCPI
+  # requires, and kept in state.json. Optional, off by default: set token_c to
+  # hand out this fixed token instead. That deviates from OCPI ("the server
+  # must generate a new credentials token") and makes TOKEN_C the same for
+  # every partner that ever registers.
+  # token_c: "change-me-token-c"
   # The name in our OCPI credentials (business_details.name), at most 100
   # characters. Optional: it defaults to location.name below, which is not
   # always the company's name and then has to fit in 100 characters too.

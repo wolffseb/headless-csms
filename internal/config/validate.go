@@ -268,7 +268,11 @@ func (c *Config) validateOCPI(v *validator) {
 	}
 
 	validateToken(v, "ocpi.token_a", o.TokenA)
-	validateToken(v, "ocpi.token_c", o.TokenC)
+	// token_c is optional: without it cpms generates TOKEN_C per
+	// registration, as OCPI requires; with it, it hands out this one.
+	if o.TokenC != "" {
+		validateToken(v, "ocpi.token_c", o.TokenC)
+	}
 	if o.TokenA != "" && o.TokenA == o.TokenC {
 		v.add("ocpi.token_c", "must differ from ocpi.token_a")
 	}

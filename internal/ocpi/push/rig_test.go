@@ -330,6 +330,9 @@ func loadConfig(t *testing.T) *config.Config {
 	if err != nil {
 		t.Fatalf("loading config.example.yaml: %v", err)
 	}
+	// The rig unregisters with TOKEN_C, so it fixes one; the example leaves
+	// ocpi.token_c out and cpms would generate it.
+	cfg.OCPI.TokenC = "token-c-for-the-tests"
 	if len(cfg.Location.EVSEs) < 2 {
 		t.Fatalf("the tests need two EVSEs, config.example.yaml has %d", len(cfg.Location.EVSEs))
 	}
