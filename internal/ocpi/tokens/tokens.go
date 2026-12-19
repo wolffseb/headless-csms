@@ -251,14 +251,11 @@ func (r *Receiver) servePatch(w http.ResponseWriter, req *http.Request) {
 	_, found, err := r.opts.Core.UpdateToken(t.key, func(cur core.Token) (core.Token, error) {
 		// Fields not in the PATCH "are considered unchanged": lay it over
 		// the stored Token and check the result as a whole Token, which is
-		// what must hold afterwards. A null removes an optional field.
+		// what must hold afterwards. A null is a missing field, which
+		// removes an optional one and fails a required one.
 		merged := toFields(cur)
 		for name, raw := range patch {
-			if isNull(raw) {
-				delete(merged, name)
-			} else {
-				merged[name] = raw
-			}
+			merged[name] = raw
 		}
 		next, p := parse(merged, t)
 		if len(p) > 0 {
