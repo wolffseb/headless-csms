@@ -83,6 +83,15 @@ type Registrar struct {
 	inflight chan struct{}
 	// onRegistered are called after a registration is stored (see OnRegistered).
 	onRegistered []func()
+
+	// gate makes "is this registration still the current one?" and "end it"
+	// atomic for the senders (see Begin). It is only held for a state read or
+	// write and a context cancel. Taken after mu, never before.
+	gate sync.Mutex
+	// scope is cancelled when the registration ends; nil until a sender
+	// needs it. Guarded by gate.
+	scope       context.Context
+	scopeCancel context.CancelFunc
 	// versionsURL is ours. Mount sets it before the server starts, and it is
 	// only read after.
 	versionsURL string
@@ -234,6 +243,52 @@ func (r *Registrar) Registered() time.Time {
 	return time.Time{}
 }
 
+// Begin opens a call to the partner that belongs to one registration, which a
+// sender read as the RegisteredAt of Registration() (or Registered()). It
+// reports false when that registration is no longer the current one: the call
+// is not made. Otherwise the returned context ends when the registration does,
+// so a request that is on the wire when the partner unregisters, or the
+// operator does, is cancelled, and none starts after.
+//
+// credentials.asciidoc § DELETE Method: "Both parties must end any automated
+// communication." Without this a sender that had read the registration before
+// the unregistration went on to send its request after it. The call that is
+// already inside the transport's hands when the context ends cannot be
+// recalled, but it is not waited for either. The caller calls the returned
+// cancel func when its call is done.
+func (r *Registrar) Begin(ctx context.Context, registration time.Time) (context.Context, context.CancelFunc, bool) {
+	r.gate.Lock()
+	reg := r.opts.Store.Get().OCPI
+	if reg == nil || !reg.RegisteredAt.Equal(registration) {
+		r.gate.Unlock()
+		return ctx, func() {}, false
+	}
+	if r.scope == nil {
+		r.scope, r.scopeCancel = context.WithCancel(context.Background())
+	}
+	scope := r.scope
+	r.gate.Unlock()
+
+	rctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(scope, cancel)
+	return rctx, func() { stop(); cancel() }, true
+}
+
+// clearRegistration ends the registration: the calls that belong to it are
+// cancelled and the state is cleared, as one step as far as Begin can see.
+func (r *Registrar) clearRegistration() error {
+	r.gate.Lock()
+	defer r.gate.Unlock()
+	if r.scopeCancel != nil {
+		r.scopeCancel()
+		r.scope, r.scopeCancel = nil, nil
+	}
+	return r.opts.Store.Update(func(st *state.State) error {
+		st.OCPI = nil
+		return nil
+	})
+}
+
 // ClientFor is Client for a call that belongs to one registration, which
 // Registered returned when the call was caused: a command's result, or the end
 // of a reservation. It reports false if that registration is no longer the
@@ -364,11 +419,7 @@ func (r *Registrar) forget(ctx context.Context) (*state.OCPIRegistration, error)
 			if reg == nil {
 				return nil, errNotRegistered
 			}
-			err := r.opts.Store.Update(func(st *state.State) error {
-				st.OCPI = nil
-				return nil
-			})
-			return reg, err
+			return reg, r.clearRegistration()
 		}
 		done := r.inflight
 		r.mu.Unlock()
@@ -623,10 +674,7 @@ func (r *Registrar) serveDelete(w http.ResponseWriter, req *http.Request) {
 	if r.busy(w) {
 		return
 	}
-	if err := r.opts.Store.Update(func(st *state.State) error {
-		st.OCPI = nil
-		return nil
-	}); err != nil {
+	if err := r.clearRegistration(); err != nil {
 		r.log.Error("ocpi unregistration could not be stored", "error", err)
 		ocpi.WriteStatus(w, ocpi.StatusServerError, "unregistration could not be stored", nil)
 		return

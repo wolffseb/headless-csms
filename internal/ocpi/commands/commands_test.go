@@ -905,6 +905,40 @@ func TestResultsAreDroppedWhenThePartnerRegistrationChanged(t *testing.T) {
 		}
 	})
 
+	// credentials.asciidoc § DELETE Method: "Both parties must end any
+	// automated communication." The partner is replaced here the way an
+	// unregistration ends it; the request on the wire is cancelled, not retried.
+	t.Run("a result on the wire", func(t *testing.T) {
+		t.Parallel()
+		s := newStage(t)
+		cancelled := make(chan struct{})
+		entered := make(chan struct{})
+		s.emsp.mu.Lock()
+		s.emsp.hold = map[string]func(context.Context){"r1": func(ctx context.Context) {
+			close(entered)
+			select {
+			case <-ctx.Done():
+				close(cancelled)
+			case <-time.After(5 * time.Second):
+			}
+		}}
+		s.emsp.mu.Unlock()
+		if got := s.post("RESERVE_NOW", s.reserveBody("r1", nil)); got.result != "ACCEPTED" {
+			t.Fatalf("answer = %+v", got)
+		}
+		<-entered
+		s.partner.set(other, "partner-b-token")
+		select {
+		case <-cancelled:
+		case <-time.After(3 * time.Second):
+			t.Fatal("the result on the wire was not cancelled")
+		}
+		eventually(t, "the result to be dropped", func() bool { return strings.Contains(s.logs.String(), "unregistered while it was sent") })
+		if got := s.emsp.got("r1"); len(got) != 1 {
+			t.Errorf("%d posts, want only the one that was on the wire: %+v", len(got), got)
+		}
+	})
+
 	t.Run("the same registration with a new token", func(t *testing.T) {
 		t.Parallel()
 		s := newStage(t)

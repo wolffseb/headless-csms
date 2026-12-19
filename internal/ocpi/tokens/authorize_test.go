@@ -89,10 +89,35 @@ func info(allowed string) map[string]any {
 type fakeRegistration struct {
 	reg *state.OCPIRegistration
 	c   *client.Client
+
+	mu     sync.Mutex
+	scoped []context.CancelFunc
+}
+
+// end ends the registration as an unregistration does: the calls opened with
+// Begin are cancelled.
+func (f *fakeRegistration) end() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, cancel := range f.scoped {
+		cancel()
+	}
+	f.scoped = nil
 }
 
 func (f *fakeRegistration) Registration() *state.OCPIRegistration { return f.reg }
-func (f *fakeRegistration) Client() *client.Client                { return f.c }
+
+func (f *fakeRegistration) Begin(ctx context.Context, registration time.Time) (context.Context, context.CancelFunc, bool) {
+	if f.reg == nil || !f.reg.RegisteredAt.Equal(registration) {
+		return ctx, func() {}, false
+	}
+	c, cancel := context.WithCancel(ctx)
+	f.mu.Lock()
+	f.scoped = append(f.scoped, cancel)
+	f.mu.Unlock()
+	return c, cancel, true
+}
+func (f *fakeRegistration) Client() *client.Client { return f.c }
 
 const tokenB = "emsp-token-b-0001"
 
@@ -446,5 +471,43 @@ func TestNoEMSPRoleNoToHeaders(t *testing.T) {
 	h := f.got()[0].header
 	if h.Get("OCPI-to-party-id") != "" || h.Get("OCPI-from-party-id") == "" {
 		t.Errorf("headers = %v", h)
+	}
+}
+
+// credentials.asciidoc § DELETE Method: "Both parties must end any automated
+// communication." A real-time authorization on the wire when the partner
+// unregisters is cancelled; the answer is "nobody to ask", not "offline".
+func TestUnregisterCancelsAnAuthorizationOnTheWire(t *testing.T) {
+	t.Parallel()
+	entered := make(chan struct{})
+	cancelled := make(chan struct{})
+	sender := newFakeSender(t, func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		select {
+		case <-r.Context().Done():
+			close(cancelled)
+		case <-time.After(5 * time.Second):
+		}
+	})
+	a, reg, _ := newAuthorizer(t, sender.srv.URL+"/tokens")
+	reg.reg.RegisteredAt = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+
+	errc := make(chan error, 1)
+	go func() {
+		_, err := a.Authorize(context.Background(), request("EVSE-1"))
+		errc <- err
+	}()
+	<-entered
+	reg.end()
+	select {
+	case <-cancelled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the request on the wire was not cancelled")
+	}
+	if err := <-errc; !errors.Is(err, core.ErrRealTimeUnavailable) {
+		t.Errorf("err = %v, want unavailable", err)
+	}
+	if n := len(sender.got()); n != 1 {
+		t.Errorf("%d requests, want the one that was on the wire", n)
 	}
 }
