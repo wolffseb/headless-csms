@@ -441,6 +441,9 @@ type envelope struct {
 
 func formatDateTime(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05Z") }
 
+// formatDateTimeMillis keeps milliseconds: DateTime allows fractional seconds.
+func formatDateTimeMillis(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+
 // mustJSON marshals what the mock builds itself.
 func mustJSON(v any) []byte {
 	b, err := json.Marshal(v)

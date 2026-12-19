@@ -396,6 +396,24 @@ func startOCPI(d ocpiDeps) (*ocpi.Server, error) {
 	if err := s.Register(sender.Module()); err != nil {
 		return nil, err
 	}
+	// The Sessions and CDRs sender interfaces, which the partner pulls what it
+	// missed from, are served from core's history.
+	sessionFeed, err := ocpisessions.NewProvider(ocpisessions.ProviderOptions{
+		Config: cfg, History: d.Core, URL: s.VersionURL() + "/sessions",
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Register(sessionFeed.Module()); err != nil {
+		return nil, err
+	}
+	cdrFeed, err := ocpicdrs.NewProvider(ocpicdrs.ProviderOptions{History: d.Core, URL: s.VersionURL() + "/cdrs"})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Register(cdrFeed.Module()); err != nil {
+		return nil, err
+	}
 	// Commands too needs module access. It is mounted last so that nothing
 	// that can fail comes after it but Start, which is undone below.
 	if err := d.Commands.Mount(s); err != nil {
