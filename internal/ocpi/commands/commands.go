@@ -326,7 +326,7 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if problem := b.problem(command); problem != "" {
-		ocpi.WriteError(w, http.StatusBadRequest, ocpi.StatusInvalidParameters, problem)
+		ocpi.WriteStatus(w, ocpi.StatusInvalidParameters, problem, nil)
 		return
 	}
 
@@ -336,8 +336,8 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 		// the registered partner, as far as we can tell.
 		r.log.Warn("refusing an OCPI command: its response_url is not on a host of the registered partner",
 			"command", command, "response_host", hostOf(b.ResponseURL))
-		ocpi.WriteError(w, http.StatusBadRequest, ocpi.StatusInvalidParameters,
-			"response_url must be on a host the registered partner gave in its credentials (its versions URL or an endpoint)")
+		ocpi.WriteStatus(w, ocpi.StatusInvalidParameters,
+			"response_url must be on a host the registered partner gave in its credentials (its versions URL or an endpoint)", nil)
 		return
 	}
 	p, ref := prepare(&b)
