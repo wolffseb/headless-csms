@@ -57,8 +57,11 @@ type Registrar struct {
 	log    *slog.Logger
 	tokenA ocpi.Secret
 	tokenC ocpi.Secret
-	// client calls the counterparty with the stored TOKEN_B.
+	// client calls the counterparty with the stored TOKEN_B, for the
+	// Configuration Modules (versions, credentials); routed is the same with
+	// the routing headers, for the Functional Modules.
 	client *client.Client
+	routed *client.Client
 
 	// mu guards inflight and makes every check-then-change of the registration
 	// atomic. It is only ever held for a state read or write, never across a
@@ -90,6 +93,10 @@ func New(opts Options) *Registrar {
 		tokenC: ocpi.NewSecret(opts.TokenC),
 	}
 	r.client = client.New(client.Options{HTTP: opts.HTTP, Log: opts.Log, Token: r.tokenB})
+	r.routed = r.client.Routed(func() (ocpi.Party, ocpi.Party) {
+		to, _ := r.Partner()
+		return r.Party(), to
+	})
 	return r
 }
 
@@ -155,10 +162,33 @@ func (r *Registrar) Registration() *state.OCPIRegistration {
 	return r.opts.Store.Get().OCPI
 }
 
-// Client calls the registered counterparty with its TOKEN_B, read fresh on
-// every call. Calls made while unregistered carry an empty token, which the
-// counterparty refuses.
-func (r *Registrar) Client() *client.Client { return r.client }
+// Client calls the registered counterparty's Functional Modules with its
+// TOKEN_B, read fresh on every call, and the routing headers. Calls made while
+// unregistered carry an empty token, which the counterparty refuses.
+func (r *Registrar) Client() *client.Client { return r.routed }
+
+// Party is us, as the routing headers name us.
+func (r *Registrar) Party() ocpi.Party {
+	return ocpi.Party{CountryCode: r.opts.CountryCode, PartyID: r.opts.PartyID}
+}
+
+// Partner is the registered counterparty as the routing headers name it: its
+// eMSP role, or else its first role. It reports false when nothing is
+// registered.
+func (r *Registrar) Partner() (ocpi.Party, bool) {
+	reg := r.opts.Store.Get().OCPI
+	if reg == nil || len(reg.Roles) == 0 {
+		return ocpi.Party{}, false
+	}
+	role := reg.Roles[0]
+	for _, ro := range reg.Roles {
+		if ro.Role == "EMSP" {
+			role = ro
+			break
+		}
+	}
+	return ocpi.Party{CountryCode: role.CountryCode, PartyID: role.PartyID}, true
+}
 
 // Registered identifies the current registration, as its RegisteredAt: it is
 // set by a registration (POST) and kept by an update (PUT), so it changes
@@ -182,7 +212,7 @@ func (r *Registrar) ClientFor(registration time.Time) (*client.Client, bool) {
 	if reg == nil || !reg.RegisteredAt.Equal(registration) {
 		return nil, false
 	}
-	return r.client.WithToken(reg.TokenB), true
+	return r.routed.WithToken(reg.TokenB), true
 }
 
 // AllowsResponseURL reports whether a command's response_url may be sent

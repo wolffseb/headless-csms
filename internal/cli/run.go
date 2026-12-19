@@ -338,6 +338,8 @@ func startOCPI(d ocpiDeps) (*ocpi.Server, error) {
 		Bind:          cfg.Server.OCPIBind,
 		PublicBaseURL: cfg.OCPI.PublicBaseURL,
 		Auth:          d.Credentials.Authenticator(),
+		Party:         d.Credentials.Party(),
+		Partner:       d.Credentials.Partner,
 		Log:           d.Log,
 	})
 	if err != nil {

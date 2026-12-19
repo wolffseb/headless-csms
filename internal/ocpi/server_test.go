@@ -635,3 +635,46 @@ func TestTokensNeverReachTheLog(t *testing.T) {
 		}
 	}
 }
+
+// TestRoutingHeadersOnResponses: a Functional Module answers with the routing
+// headers, "Direct response ... TO: Requesting-party, FROM: Receiving-party"
+// (transport_and_format.asciidoc § Party to Party (without Hub)), its 401s
+// included; the versions endpoints and credentials, Configuration Modules,
+// answer without: "routing headers SHALL NOT be used with these modules".
+func TestRoutingHeadersOnResponses(t *testing.T) {
+	t.Parallel()
+	partner := ocpi.Party{CountryCode: "NL", PartyID: "ABC"}
+	f := newFixture(t, func(o *ocpi.Options) {
+		o.Party = ocpi.Party{CountryCode: "DE", PartyID: "EXA"}
+		o.Partner = func() (ocpi.Party, bool) { return partner, true }
+	}, echoModule())
+	routing := func(r reply) string {
+		h := r.header
+		if h.Get(ocpi.HeaderFromCountryCode)+h.Get(ocpi.HeaderFromPartyID)+h.Get(ocpi.HeaderToCountryCode)+h.Get(ocpi.HeaderToPartyID) == "" {
+			return ""
+		}
+		return h.Get(ocpi.HeaderFromCountryCode) + "*" + h.Get(ocpi.HeaderFromPartyID) + ">" + h.Get(ocpi.HeaderToCountryCode) + "*" + h.Get(ocpi.HeaderToPartyID)
+	}
+	auth := tokenHeader(f.cfg.OCPI.TokenA)
+	root := f.root()
+	cases := []struct {
+		name string
+		r    reply
+		want string
+	}{
+		{"versions", f.do(http.MethodGet, root+"/versions", auth, nil), ""},
+		{"version details", f.do(http.MethodGet, root+"/2.3.0", auth, nil), ""},
+		{"credentials", f.do(http.MethodGet, root+"/2.3.0/credentials", auth, nil), ""},
+		// The sender named in the request is who the answer goes to.
+		{"functional, sender named", f.do(http.MethodPost, root+"/2.3.0/echo", auth, strings.NewReader(`{}`),
+			ocpi.HeaderFromCountryCode, "BE", ocpi.HeaderFromPartyID, "BEC", ocpi.HeaderToCountryCode, "DE", ocpi.HeaderToPartyID, "EXA"), "DE*EXA>BE*BEC"},
+		// Otherwise the registered partner.
+		{"functional, no sender named", f.do(http.MethodPost, root+"/2.3.0/echo", auth, strings.NewReader(`{}`)), "DE*EXA>NL*ABC"},
+		{"functional, unauthorized", f.do(http.MethodPost, root+"/2.3.0/echo", "", strings.NewReader(`{}`)), "DE*EXA>NL*ABC"},
+	}
+	for _, tc := range cases {
+		if got := routing(tc.r); got != tc.want {
+			t.Errorf("%s: routing headers %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

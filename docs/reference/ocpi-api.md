@@ -77,6 +77,13 @@ Every answer is an [OCPI envelope](https://github.com/ocpi/ocpi/blob/release-2.3
 `timestamp` is UTC and ends in `Z`. Every answer carries `X-Request-ID` and
 `X-Correlation-ID`: the ones the request sent, or fresh UUIDs.
 
+Answers of the Functional Modules (Locations, Commands) carry the routing headers
+`OCPI-from-country-code`/`OCPI-from-party-id` (cpms's `ocpi.country_code` and
+`ocpi.party_id`) and `OCPI-to-country-code`/`OCPI-to-party-id` (the party the request
+names in its `OCPI-from-*` headers, or else the registered partner's eMSP role). So do
+cpms's own calls to the partner's Functional Modules (status PATCHes, command results).
+Versions and credentials, Configuration Modules, carry none, as OCPI requires.
+
 ### Errors
 
 | HTTP | `status_code` | When |

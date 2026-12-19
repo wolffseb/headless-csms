@@ -247,3 +247,32 @@ func TestClientNeverLogsTheToken(t *testing.T) {
 		}
 	}
 }
+
+// TestClientRouted: a Routed client sends the routing headers its route func
+// gives on every call (transport_and_format.asciidoc § Message Routing
+// Headers); the plain client sends none, as the Configuration Modules need.
+func TestClientRouted(t *testing.T) {
+	t.Parallel()
+	rec, srv := newPeer(t)
+	c := client.New(client.Options{Token: func() string { return "tok" }})
+	to := ocpi.Party{CountryCode: "NL", PartyID: "ABC"}
+	routed := c.Routed(func() (ocpi.Party, ocpi.Party) { return ocpi.Party{CountryCode: "DE", PartyID: "EXA"}, to })
+	if _, err := routed.Get(context.Background(), srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	to = ocpi.Party{CountryCode: "BE", PartyID: "BEC"} // asked again per call
+	if _, err := routed.WithToken("other").Post(context.Background(), srv.URL, map[string]int{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Get(context.Background(), srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	got := rec.all()
+	want := [][4]string{{"DE", "EXA", "NL", "ABC"}, {"DE", "EXA", "BE", "BEC"}, {"", "", "", ""}}
+	for i, r := range got {
+		h := r.header
+		if g := [4]string{h.Get(ocpi.HeaderFromCountryCode), h.Get(ocpi.HeaderFromPartyID), h.Get(ocpi.HeaderToCountryCode), h.Get(ocpi.HeaderToPartyID)}; g != want[i] {
+			t.Errorf("call %d: routing headers %v, want %v", i, g, want[i])
+		}
+	}
+}
