@@ -135,7 +135,7 @@ type Options struct {
 	// Backoff is the wait before retry n (1 for the first); nil means a
 	// doubling from one second, capped at ocpi.cdrs.max_backoff.
 	Backoff func(retry int) time.Duration
-	// RequestTimeout bounds one request; zero means client.DefaultTimeout.
+	// RequestTimeout bounds one request; zero means ocpi.cdrs.request_timeout.
 	RequestTimeout time.Duration
 }
 
@@ -449,6 +449,9 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 	}
 
 	timeout := s.opts.RequestTimeout
+	if timeout <= 0 {
+		timeout = cfg.OCPI.CDRs.RequestTimeout.Duration()
+	}
 	if timeout <= 0 {
 		timeout = client.DefaultTimeout
 	}

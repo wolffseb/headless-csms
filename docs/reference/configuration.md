@@ -92,6 +92,7 @@ decimals with at most 4 decimal places, read exactly (so `0.35` is `0.35`, not a
 | Field | Required | Default | |
 |---|---|---|---|
 | `max_backoff` | | `5m` | A CDR the partner does not accept is sent again, after 1 s, 2 s, 4 s ..., until it is accepted; this caps the wait. At least `1s`. |
+| `request_timeout` | | `10s` | How long one `POST` of a CDR may take before it counts as unanswered and the CDR is sent again (and marked unconfirmed). |
 
 Both tokens (`token_c` when set) must be 8 to 64 printable ASCII characters without whitespace, and they must differ.
 

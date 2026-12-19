@@ -124,3 +124,17 @@ func TestFormatDecimal(t *testing.T) {
 		}
 	}
 }
+
+func TestCDRRequestTimeout(t *testing.T) {
+	t.Parallel()
+	cfg := validBase(t)
+	if got := cfg.OCPI.CDRs.RequestTimeout.Duration(); got != config.DefaultCDRRequestTimeout {
+		t.Errorf("default = %s", got)
+	}
+	for value, ok := range map[string]bool{"2s": true, "500ms": true, "0s": false, "soon": false} {
+		yaml := strings.Replace(baseYAML, "  push:\n", "  cdrs:\n    request_timeout: "+value+"\n  push:\n", 1)
+		if _, err := config.Parse(strings.NewReader(yaml)); (err == nil) != ok {
+			t.Errorf("request_timeout %q: err = %v, want ok=%v", value, err, ok)
+		}
+	}
+}

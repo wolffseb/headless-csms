@@ -100,6 +100,9 @@ ocpi:
     # A CDR the partner does not accept is sent again, after 1s, 2s, 4s...,
     # until it is accepted. This caps the wait. Optional, default 5m.
     max_backoff: 5m
+    # How long one POST of a CDR may take before it counts as unanswered and
+    # the CDR is sent again. Optional, default 10s.
+    # request_timeout: 10s
 
 # Static OCPI Location data. Served verbatim; only the per-EVSE status is
 # filled in live from the OCPP connection.

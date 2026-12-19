@@ -157,6 +157,10 @@ type CDRs struct {
 	// MaxBackoff caps the wait between two attempts to send a CDR the partner
 	// did not accept. The wait doubles from one second up to this.
 	MaxBackoff Duration `yaml:"max_backoff"`
+	// RequestTimeout bounds one POST of a CDR: a partner that has not
+	// answered by then counts as not having answered, and the CDR is sent
+	// again.
+	RequestTimeout Duration `yaml:"request_timeout"`
 }
 
 // OCPIBusinessName is the name we register under: ocpi.business_name, else
@@ -263,6 +267,8 @@ const (
 	DefaultPushMaxRetries    = 5
 	// DefaultCDRMaxBackoff is ocpi.cdrs.max_backoff when it is left out.
 	DefaultCDRMaxBackoff = 5 * time.Minute
+	// DefaultCDRRequestTimeout is ocpi.cdrs.request_timeout when it is left out.
+	DefaultCDRRequestTimeout = 10 * time.Second
 	// DefaultStepSize is the step_size of a tariff price when it is left out:
 	// bill by the Wh and by the second.
 	DefaultStepSize = 1
@@ -371,6 +377,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.OCPI.CDRs.MaxBackoff.unset() {
 		c.OCPI.CDRs.MaxBackoff.setDefault(DefaultCDRMaxBackoff)
+	}
+	if c.OCPI.CDRs.RequestTimeout.unset() {
+		c.OCPI.CDRs.RequestTimeout.setDefault(DefaultCDRRequestTimeout)
 	}
 	if t := c.OCPI.Tariff; t != nil {
 		if t.EnergyStepSize == 0 {

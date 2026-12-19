@@ -308,6 +308,10 @@ func (c *Config) validateOCPI(v *validator) {
 	if positiveDuration(v, "ocpi.cdrs.max_backoff", &o.CDRs.MaxBackoff) && o.CDRs.MaxBackoff.dur < time.Second {
 		v.add("ocpi.cdrs.max_backoff", "must be at least 1s, the first wait, got %s", o.CDRs.MaxBackoff)
 	}
+	if o.CDRs.RequestTimeout.unset() {
+		o.CDRs.RequestTimeout.setDefault(DefaultCDRRequestTimeout)
+	}
+	positiveDuration(v, "ocpi.cdrs.request_timeout", &o.CDRs.RequestTimeout)
 	validateTariff(v, o.Tariff)
 }
 
