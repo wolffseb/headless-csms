@@ -371,6 +371,13 @@ func (e *EMSP) Register(ctx context.Context, versionsURL, tokenA string) (*Respo
 	return resp, err
 }
 
+// FetchCPOEndpoints reads the CPO's versions and 2.3.0 version details with
+// token, validates them and keeps the endpoints, without registering. It
+// returns the details' answer, or ErrNoMutualVersion.
+func (e *EMSP) FetchCPOEndpoints(ctx context.Context, versionsURL, token string) (*Response, error) {
+	return e.fetchCPOEndpoints(ctx, versionsURL, token)
+}
+
 // fetchCPOEndpoints reads the CPO's versions and 2.3.0 details with token.
 func (e *EMSP) fetchCPOEndpoints(ctx context.Context, versionsURL, token string) (*Response, error) {
 	resp, err := e.Call(ctx, CallSpec{Module: ModVersions, Method: http.MethodGet, URL: versionsURL, Token: token,

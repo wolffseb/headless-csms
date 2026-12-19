@@ -104,6 +104,8 @@ type EMSP struct {
 	// requestIDs are the X-Request-IDs the CPO has used, to catch one used
 	// twice.
 	requestIDs map[string]string
+	// received counts the CPO's requests by "module METHOD".
+	received map[string]int
 
 	faults []*faultRule
 	auth   map[string]Authorization
@@ -177,6 +179,7 @@ func New(opts Options) (*EMSP, error) {
 		http:       &http.Client{Timeout: opts.HTTPTimeout},
 		conns:      map[net.Conn]struct{}{},
 		requestIDs: map[string]string{},
+		received:   map[string]int{},
 		auth:       map[string]Authorization{},
 		changed:    make(chan struct{}),
 		store:      newStore(),
@@ -350,6 +353,24 @@ func (e *EMSP) logExchange(line string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.exchanges = append(e.exchanges, time.Now().UTC().Format("15:04:05.000")+" "+line)
+}
+
+// Received is how many requests the CPO sent to module with method ("" for
+// any), counting those the mock refused. ModVersions counts versions and
+// version details.
+func (e *EMSP) Received(module, method string) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if method != "" {
+		return e.received[module+" "+method]
+	}
+	n := 0
+	for k, v := range e.received {
+		if strings.HasPrefix(k, module+" ") {
+			n += v
+		}
+	}
+	return n
 }
 
 // Exchanges are one line per request the mock received or sent, oldest

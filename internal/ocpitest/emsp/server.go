@@ -71,6 +71,9 @@ func (e *EMSP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	in.body = body
 
 	handler, ok := e.route(in)
+	e.mu.Lock()
+	e.received[in.module+" "+r.Method]++
+	e.mu.Unlock()
 	if !ok {
 		e.record(Violation{Kind: Broken, Direction: DirRequest, Module: in.module, Call: in.call,
 			Rule: "no such endpoint at the mock: the URL was not built from the mock's version details", Ref: "transport_and_format.asciidoc § Interface endpoints"})
