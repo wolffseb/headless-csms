@@ -381,6 +381,7 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 	rctx, done, ok := p.opts.Registration.Begin(ctx, reg.RegisteredAt)
 	if !ok {
 		p.log.Debug("not pushing an EVSE status: the registration ended", "evse", w.uid)
+		w.told.ok = false
 		return sent
 	}
 	defer done()
@@ -400,6 +401,7 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 	case rctx.Err() != nil:
 		// The registration ended with the request on the wire: it was
 		// cancelled, and there is nobody to retry for.
+		w.told.ok = false
 		return abandoned
 	}
 
