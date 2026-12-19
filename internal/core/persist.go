@@ -29,6 +29,7 @@ func (s *Service) persist() error {
 	nextReservation, nextTransaction, nextRemoteStart := s.nextReservationID, s.nextTransactionID, s.nextRemoteStartID
 	nextProfile := s.nextChargingProfileID
 	sessions := s.persistableSessionsLocked()
+	cdrs := s.persistableCDRsLocked()
 	profiles := make([]state.ChargingProfile, 0, len(s.profiles))
 	for _, p := range s.profiles {
 		profiles = append(profiles, profileToState(p))
@@ -45,6 +46,7 @@ func (s *Service) persist() error {
 		st.NextChargingProfileID = nextProfile
 		st.ChargingProfiles = profiles
 		st.Sessions = sessions
+		st.CDRs = cdrs
 		return nil
 	})
 }
@@ -157,6 +159,9 @@ func (s *Service) loadLocked(st state.State) (dropped bool) {
 		}
 	}
 
+	// The CDRs come first: a session completed below gets its CDR only if
+	// none was made for it.
+	s.loadCDRsLocked(st)
 	if s.loadSessionsLocked(st, restored) {
 		dropped = true
 	}
@@ -296,6 +301,7 @@ func (s *Service) loadSessionsLocked(st state.State, activeTx map[string]restore
 				"session_id", se.ID, "transaction_id", se.TransactionID)
 			se.Status, se.EndedAt = SessionCompleted, se.LastUpdated
 			se.LastUpdated = s.nextUpdatedLocked(se.LastUpdated)
+			s.sealCDRLocked(se)
 			changed = true
 		}
 	}

@@ -64,6 +64,10 @@ func TestRoundTripKeepsEveryFieldAndStoresUTC(t *testing.T) {
 		"reservations[0].created_at":            {got.Reservations[0].CreatedAt, want.Reservations[0].CreatedAt},
 		"reservations[0].response_registration": {got.Reservations[0].ResponseRegistration, want.Reservations[0].ResponseRegistration},
 		"transactions[0].started_at":            {got.Transactions[0].StartedAt, want.Transactions[0].StartedAt},
+		"cdrs[0].start_date_time":               {got.CDRs[0].StartedAt, want.CDRs[0].StartedAt},
+		"cdrs[0].last_updated":                  {got.CDRs[0].LastUpdated, want.CDRs[0].LastUpdated},
+		"cdrs[0].tariff.last_updated":           {got.CDRs[0].Tariff.LastUpdated, want.CDRs[0].Tariff.LastUpdated},
+		"cdrs[0].send.accepted_at":              {got.CDRs[0].Send.AcceptedAt, want.CDRs[0].Send.AcceptedAt},
 	}
 	for name, pair := range times {
 		if pair[0].Location() != time.UTC {
@@ -99,7 +103,7 @@ func TestEmptyListsAreWrittenAsArrays(t *testing.T) {
 	}
 
 	data := readFile(t, path)
-	for _, want := range []string{`"reservations": []`, `"transactions": []`, `"charging_profiles": []`, `"version": 5`} {
+	for _, want := range []string{`"reservations": []`, `"transactions": []`, `"charging_profiles": []`, `"version": 6`} {
 		if !strings.Contains(data, want) {
 			t.Errorf("file does not contain %s:\n%s", want, data)
 		}
@@ -258,7 +262,7 @@ func TestOpenRefusesANewerVersion(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "state.json")
-	const newer = `{"version": 6}`
+	const newer = `{"version": 7}`
 	writeFile(t, path, newer)
 
 	_, err := Open(path)
@@ -404,6 +408,26 @@ func full(at time.Time) State {
 				Dimensions: []SessionDimension{{Type: "ENERGY", Volume: 1.5}}}},
 			LastUpdated: at.Add(time.Hour), BoundaryAt: at.Add(30 * time.Minute), BoundaryWh: 1500,
 		}},
+		CDRs: []CDR{{
+			ID: "1000-C", SessionID: "1000", CountryCode: "DE", PartyID: "EXA",
+			StartedAt: at.Add(time.Minute), EndedAt: at.Add(time.Hour),
+			Token:      CdrToken{CountryCode: "NL", PartyID: "ABC", UID: "04A1B2C3D4", Type: "RFID", ContractID: "NL-ABC-C00001-X"},
+			AuthMethod: "COMMAND", AuthorizationReference: "auth-ref-42",
+			Location: CDRLocation{ID: "SITE-01", Name: "Site", Address: "Street 1", City: "Berlin", PostalCode: "10115",
+				Country: "DEU", Latitude: "52.520000", Longitude: "13.405000", EVSEUID: "EVSE-1", EVSEID: "DE*EXA*E001*1",
+				ConnectorID: "1", ConnectorStandard: "IEC_62196_T2", ConnectorFormat: "CABLE", ConnectorPowerType: "AC_3_PHASE"},
+			Currency: "EUR",
+			Tariff: CDRTariff{ID: "STATIC-1", EnergyPrice: 3500, TimePrice: 20000, FlatFee: 5000, VAT: 190000,
+				EnergyStepSize: 10, TimeStepSize: 60, LastUpdated: at},
+			Periods:       []CDRPeriod{{Start: at.Add(time.Minute), EnergyWh: 1500, TimeE4: 9833}},
+			TotalCost:     Price{BeforeTaxes: -100, Taxes: []Tax{{Name: "VAT", Percentage: 190000, Amount: -19}}},
+			TotalEnergyWh: 1500, TotalEnergy: &Price{BeforeTaxes: 525, Taxes: []Tax{{Name: "VAT", Percentage: 190000, Amount: 100}}},
+			TotalTimeE4: 9833, TotalTime: &Price{BeforeTaxes: 1967, Taxes: []Tax{{Name: "VAT", Percentage: 190000, Amount: 374}}},
+			TotalFixedCost: &Price{BeforeTaxes: 5000, Taxes: []Tax{{Name: "VAT", Percentage: 190000, Amount: 950}}},
+			Credit:         true, CreditReferenceID: "1000", LastUpdated: at.Add(time.Hour),
+			Send: CDRSend{State: "accepted", Attempts: 3, LastAttemptAt: at.Add(time.Hour), LastError: "HTTP 503",
+				Unconfirmed: true, AcceptedAt: at.Add(time.Hour), Location: "https://emsp.example/ocpi/2.3.0/cdrs/1000-C"},
+		}},
 		NextChargingProfileID: 8,
 		ChargingProfiles: []ChargingProfile{{
 			ID:            7,
@@ -529,7 +553,7 @@ func TestOpenMigratesVersion1(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := readFile(t, path)
-	for _, want := range []string{`"version": 5`, `"charging_profiles": []`, `"next_charging_profile_id": 3`, `"next_reservation_id": 4`} {
+	for _, want := range []string{`"version": 6`, `"charging_profiles": []`, `"next_charging_profile_id": 3`, `"next_reservation_id": 4`} {
 		if !strings.Contains(data, want) {
 			t.Errorf("migrated file lacks %s:\n%s", want, data)
 		}
@@ -538,7 +562,7 @@ func TestOpenMigratesVersion1(t *testing.T) {
 
 // A version 2 file has no reservations[].response_registration, which decodes
 // as the zero time; it keeps its reservations, and the next write is
-// version 4.
+// version 5.
 func TestOpenMigratesVersion2(t *testing.T) {
 	t.Parallel()
 
@@ -558,8 +582,8 @@ func TestOpenMigratesVersion2(t *testing.T) {
 `)
 	s := mustOpen(t, path)
 	st := s.Get()
-	if st.Version != 5 || Version != 5 {
-		t.Errorf("version = %d (const %d), want 4", st.Version, Version)
+	if st.Version != 6 || Version != 6 {
+		t.Errorf("version = %d (const %d), want 6", st.Version, Version)
 	}
 	if len(st.Reservations) != 1 || st.Reservations[0].ID != 3 ||
 		st.Reservations[0].ResponseURL != "https://emsp.example/result/r1" ||
@@ -572,7 +596,7 @@ func TestOpenMigratesVersion2(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := readFile(t, path)
-	for _, want := range []string{`"version": 5`, `"response_registration": "2030-01-01T00:00:00Z"`, `"next_charging_profile_id": 5`} {
+	for _, want := range []string{`"version": 6`, `"response_registration": "2030-01-01T00:00:00Z"`, `"next_charging_profile_id": 5`} {
 		if !strings.Contains(data, want) {
 			t.Errorf("migrated file lacks %s:\n%s", want, data)
 		}
@@ -582,7 +606,7 @@ func TestOpenMigratesVersion2(t *testing.T) {
 	}
 }
 
-// A version 1 file still opens and is written as version 4.
+// A version 1 file still opens and is written as version 5.
 func TestOpenWritesVersion1AsCurrent(t *testing.T) {
 	t.Parallel()
 
@@ -592,14 +616,14 @@ func TestOpenWritesVersion1AsCurrent(t *testing.T) {
 	if err := s.Update(func(st *State) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if data := readFile(t, path); !strings.Contains(data, `"version": 5`) {
-		t.Errorf("version 1 file rewritten without version 4:\n%s", data)
+	if data := readFile(t, path); !strings.Contains(data, `"version": 6`) {
+		t.Errorf("version 1 file rewritten without version 6:\n%s", data)
 	}
 }
 
 // A version 3 file has no sessions and no reservation token: it keeps
 // everything it had, reads as an empty session history, and is written as
-// version 4 with the new fields once they are used.
+// version 5 with the new fields once they are used.
 func TestOpenMigratesVersion3(t *testing.T) {
 	t.Parallel()
 
@@ -619,7 +643,7 @@ func TestOpenMigratesVersion3(t *testing.T) {
 `)
 	s := mustOpen(t, path)
 	st := s.Get()
-	if st.Version != 5 || st.Sessions == nil || len(st.Sessions) != 0 {
+	if st.Version != 6 || st.Sessions == nil || len(st.Sessions) != 0 || st.CDRs == nil || len(st.CDRs) != 0 {
 		t.Errorf("version 3 file read as version %d, sessions %v", st.Version, st.Sessions)
 	}
 	if len(st.Reservations) != 1 || st.Reservations[0].Token != nil || st.Reservations[0].AuthorizationReference != "" ||
@@ -640,7 +664,7 @@ func TestOpenMigratesVersion3(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"version": 5`, `"authorization_reference": "ref-1"`, `"contract_id": "NL-ABC-C1"`, `"volume": 1.5`} {
+	for _, want := range []string{`"version": 6`, `"authorization_reference": "ref-1"`, `"contract_id": "NL-ABC-C1"`, `"volume": 1.5`} {
 		if data := readFile(t, path); !strings.Contains(data, want) {
 			t.Errorf("migrated file lacks %s:\n%s", want, data)
 		}
@@ -656,6 +680,47 @@ func TestOpenMigratesVersion3(t *testing.T) {
 	again := s.Get()
 	if again.Sessions[0].Periods[0].Dimensions[0].Volume != 1.5 || again.Reservations[0].Token.UID != "TAG" {
 		t.Errorf("Get leaked the store's session or token")
+	}
+}
+
+// A version 5 file has sessions and no CDRs: it keeps them, reads as an empty
+// CDR history, and is written as version 6 once a CDR is added.
+func TestOpenMigratesVersion5(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "state.json")
+	writeFile(t, path, `{
+  "version": 5,
+  "next_transaction_id": 9,
+  "reservations": [], "transactions": [], "charging_profiles": [],
+  "sessions": [{"id": "8", "charge_point_id": "cp1", "transaction_id": "8", "evse_uid": "EVSE-1", "connector_id": 1,
+    "currency": "EUR", "auth_method": "COMMAND", "started_at": "2030-01-01T01:00:00Z", "ended_at": "2030-01-01T02:00:00Z",
+    "meter_start_wh": 0, "energy_wh": 1500, "status": "COMPLETED", "last_updated": "2030-01-01T02:00:00Z",
+    "boundary_at": "2030-01-01T02:00:00Z", "boundary_wh": 1500,
+    "charging_periods": [{"start_date_time": "2030-01-01T01:00:00Z", "dimensions": [{"type": "ENERGY", "volume": 1.5}]}]}]
+}
+`)
+	s := mustOpen(t, path)
+	st := s.Get()
+	if st.Version != 6 || Version != 6 || st.CDRs == nil || len(st.CDRs) != 0 || len(st.Sessions) != 1 || st.NextTransactionID != 9 {
+		t.Errorf("version 5 file read as %+v", st)
+	}
+	at := time.Date(2030, 1, 1, 2, 0, 0, 0, time.UTC)
+	if err := s.Update(func(st *State) error {
+		st.CDRs = append(st.CDRs, CDR{ID: "8", SessionID: "8", StartedAt: at, EndedAt: at, LastUpdated: at,
+			Send: CDRSend{State: "pending"}})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	data := readFile(t, path)
+	for _, want := range []string{`"version": 6`, `"cdrs": [`, `"state": "pending"`, `"id": "8"`} {
+		if !strings.Contains(data, want) {
+			t.Errorf("file lacks %s:\n%s", want, data)
+		}
+	}
+	if got := mustOpen(t, path).Get(); len(got.CDRs) != 1 || got.CDRs[0].Send.State != "pending" || len(got.Sessions) != 1 {
+		t.Errorf("read back %+v", got)
 	}
 }
 
@@ -692,13 +757,13 @@ func TestOpenMigratesVersion4(t *testing.T) {
 `)
 	s := mustOpen(t, path)
 	st := s.Get()
-	if st.Version != 5 || st.OCPI == nil || st.OCPI.TokenB != "tb" || st.OCPI.TokenC != "" {
+	if st.Version != 6 || st.OCPI == nil || st.OCPI.TokenB != "tb" || st.OCPI.TokenC != "" {
 		t.Fatalf("version 4 file read as %+v", st)
 	}
 	if err := s.Update(func(st *State) error { st.OCPI.TokenC = "generated"; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if data := readFile(t, path); !strings.Contains(data, `"version": 5`) || !strings.Contains(data, `"token_c": "generated"`) {
+	if data := readFile(t, path); !strings.Contains(data, `"version": 6`) || !strings.Contains(data, `"token_c": "generated"`) {
 		t.Errorf("written back:\n%s", data)
 	}
 }

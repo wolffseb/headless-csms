@@ -133,6 +133,15 @@ func TestReportsGoToStdout(t *testing.T) {
 		t.Errorf("status: stdout %q, stderr %q", stdout, stderr)
 	}
 
+	stdout, stderr = execCPMS(t, bin, append([]string{"cdr", "list"}, sock...)...)
+	if strings.TrimSpace(stdout) != "no CDRs" || stderr != "" {
+		t.Errorf("cdr list: stdout %q, stderr %q", stdout, stderr)
+	}
+	stdout, stderr = execCPMS(t, bin, append([]string{"cdr", "list", "--json"}, sock...)...)
+	if !json.Valid([]byte(stdout)) || stderr != "" {
+		t.Errorf("cdr list --json: stdout %q, stderr %q", stdout, stderr)
+	}
+
 	stdout, stderr = execCPMS(t, bin, append([]string{"reserve", "--expires", "1m"}, sock...)...)
 	if !strings.Contains(stdout, "reserved for") || stderr != "" {
 		t.Errorf("reserve: stdout %q, stderr %q", stdout, stderr)

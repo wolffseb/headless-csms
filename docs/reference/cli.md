@@ -21,6 +21,7 @@ cpms [command] [flags]
 | [`config validate`](#cpms-config-validate) | Checks `config.yaml` | |
 | [`config set`](#cpms-config-set) | Sets a configuration key **on the station** | yes |
 | [`ocpi unregister`](#cpms-ocpi-unregister) | Forgets the OCPI registration | yes |
+| [`cdr list`](#cpms-cdr-list), [`resend`](#cpms-cdr-resend), [`credit`](#cpms-cdr-credit) | The OCPI CDRs | yes |
 | [`simulate charger`](#cpms-simulate-charger) | Pretends to be a station | |
 | `version`, `completion` | Version, shell completion | |
 
@@ -354,6 +355,47 @@ With more than one charger, add `--charger ID`.
 Clears the OCPI registration from `state.json` and tells the partner with a `DELETE` on its
 credentials endpoint. `TOKEN_A` works again, so the partner can redo the handshake. See
 [Register an OCPI partner](../guides/ocpi-partner.md#change-or-end-a-registration).
+
+### `cpms cdr list`
+
+Lists the [CDRs](../guides/ocpi-cdrs.md), oldest first: the id, the session, the state, the
+energy in kWh, the total (with taxes) and how the sending stands.
+
+| State | |
+|---|---|
+| `pending` | not accepted yet: cpms is still sending it, or waits for a partner |
+| `accepted` | the partner took it; its URL there is shown |
+| `rejected` | the partner refused it and cpms stopped; `resend` tries again |
+
+`--json` prints `{"cdrs": [...]}` with, for each, `id`, `session_id`, `state`, `attempts`,
+`last_attempt_at`, `last_error`, `unconfirmed` (the partner may hold it although cpms was not
+told), `location`, `accepted_at`, `credit`, `credit_reference_id`, `start_date_time`,
+`end_date_time`, `currency`, `total_energy` (kWh), `total_cost` (`before_taxes`, `taxes`,
+`total`, as exact numbers) and `last_updated`. With none it prints `no CDRs`.
+
+### `cpms cdr resend`
+
+`cpms cdr resend <cdr-id>` queues the stored CDR to be `POST`ed to the partner again, unchanged,
+with the same id. **The partner sees that id a second time**, which is the point: it is for
+testing duplicates, not for correcting a bill. It returns once the CDR is queued.
+
+| Exit | |
+|---|---|
+| 9 | the CDR is still being sent |
+| 1 | no CDR has that id |
+
+### `cpms cdr credit`
+
+`cpms cdr credit <cdr-id>` makes the credit CDR of a CDR the partner accepted (`<id>-C`,
+`credit: true`, `total_cost` negated) and queues it. See [Credit CDRs](../guides/ocpi-cdrs.md#credit-cdrs).
+
+| Exit | |
+|---|---|
+| 9 | the CDR is not accepted yet, is itself a credit, or is already credited |
+| 1 | no CDR has that id |
+
+[`cpms status`](#cpms-status) shows `CDRs` with how many are pending or refused once there is
+something to say, and has the same under `ocpi.cdrs` with `--json`.
 
 ---
 

@@ -81,6 +81,8 @@ type Registrar struct {
 	// is closed when it is done. It is the single-flight "registration in
 	// progress" state: other changes are refused, Unregister waits on it.
 	inflight chan struct{}
+	// onRegistered are called after a registration is stored (see OnRegistered).
+	onRegistered []func()
 	// versionsURL is ours. Mount sets it before the server starts, and it is
 	// only read after.
 	versionsURL string
@@ -408,6 +410,13 @@ func SessionsEndpoint(reg *state.OCPIRegistration) (string, bool) {
 	return ep.URL, ok
 }
 
+// CDRsEndpoint is the counterparty's CDRs receiver, which CDRs are POSTed to,
+// if it has one.
+func CDRsEndpoint(reg *state.OCPIRegistration) (string, bool) {
+	ep, ok := findEndpoint(reg.Endpoints, "cdrs", string(ocpi.RoleReceiver))
+	return ep.URL, ok
+}
+
 // EMSPRole is the role the counterparty registered as eMSP, whose country
 // code and party id address the routing headers of what is sent to it. It
 // reports false when the counterparty registered no eMSP role.
@@ -629,7 +638,24 @@ func (r *Registrar) notAllowed(w http.ResponseWriter, registered bool, msg strin
 	ocpi.WriteError(w, http.StatusMethodNotAllowed, ocpi.StatusClientError, msg)
 }
 
+// OnRegistered calls fn after every registration and registration update the
+// partner makes, once it is stored. Whatever waits for a partner (CDRs that
+// cannot be delivered yet) wakes on it. fn must not block.
+func (r *Registrar) OnRegistered(fn func()) {
+	r.mu.Lock()
+	r.onRegistered = append(r.onRegistered, fn)
+	r.mu.Unlock()
+}
+
 func (r *Registrar) logRegistered(msg string, reg *state.OCPIRegistration) {
+	r.mu.Lock()
+	hooks := append([]func(){}, r.onRegistered...)
+	r.mu.Unlock()
+	defer func() {
+		for _, fn := range hooks {
+			fn()
+		}
+	}()
 	r.log.Info(msg, "party", Party(reg), "versions_url", reg.VersionsURL, "endpoints", len(reg.Endpoints))
 	if _, ok := PushEndpoint(reg); !ok {
 		// Pull-only is a valid integration; it just means nothing to push to.

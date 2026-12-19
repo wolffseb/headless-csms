@@ -495,8 +495,12 @@ func (s *Service) completeSessionLocked(cpID string, tx *Transaction, meterStopW
 	}
 	se.Status = SessionCompleted
 	se.LastUpdated = s.nextUpdatedLocked(se.LastUpdated)
+	events := []Event{s.sessionEvent(se)}
+	// The CDR is sealed with the session, under the same lock: there is no
+	// moment at which a session is complete and its CDR does not exist.
+	events = append(events, s.sealCDRLocked(se)...)
 	s.pruneSessionsLocked()
-	return []Event{s.sessionEvent(se)}
+	return events
 }
 
 // pruneSessionsLocked drops the oldest completed sessions beyond

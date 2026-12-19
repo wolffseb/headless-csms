@@ -19,13 +19,18 @@ const (
 // 30s, with up to 25% jitter so that several calls failing together do not
 // retry in lockstep. Everything cpms sends to the partner and retries (status
 // pushes, command results) waits this way.
-func Backoff(retry int) time.Duration {
+func Backoff(retry int) time.Duration { return BackoffUpTo(retry, maxBackoff) }
+
+// BackoffUpTo is Backoff with a cap of the caller's choosing, for what is
+// retried until it is accepted and so must not hammer a partner that is down
+// for hours (CDRs).
+func BackoffUpTo(retry int, limit time.Duration) time.Duration {
 	d := baseBackoff
-	for i := 1; i < retry && d < maxBackoff; i++ {
+	for i := 1; i < retry && d < limit; i++ {
 		d *= 2
 	}
 	d += time.Duration(rand.Int64N(int64(d)/4 + 1))
-	return min(d, maxBackoff)
+	return min(d, limit)
 }
 
 // Permanent reports whether retrying cannot help: the partner refused the

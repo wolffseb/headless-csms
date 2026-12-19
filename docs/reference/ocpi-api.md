@@ -28,9 +28,10 @@ served cannot disagree. There is no TLS: this is a LAN tool, by decision.
 
 cpms also **calls the partner**: it sends every EVSE status change as a `PATCH` to the
 partner's Locations receiver, every session as a `PUT` and `PATCH` to its Sessions receiver,
-and it posts the result of every command to the command's `response_url`. See
+every finished session's CDR as a `POST` to its CDRs receiver, and it posts the result of every command to the command's `response_url`. See
 [Push status to the partner](../guides/ocpi-push.md),
-[Push sessions to the partner](../guides/ocpi-sessions.md) and
+[Push sessions to the partner](../guides/ocpi-sessions.md),
+[Send CDRs to the partner](../guides/ocpi-cdrs.md) and
 [Take commands from the partner](../guides/ocpi-commands.md). [What cpms calls](#what-cpms-calls-at-the-partner)
 is listed at the end of this page.
 
@@ -378,7 +379,7 @@ request id and correlation id.
 ## What cpms calls at the partner
 
 All calls carry `Authorization: Token <base64 of TOKEN_B>`, a fresh `X-Request-ID` and an
-`X-Correlation-ID`. The Sessions calls (the last two rows) also carry the
+`X-Correlation-ID`. The Sessions and CDRs calls also carry the
 routing headers of a functional module, `OCPI-from-country-code` and `OCPI-from-party-id` (ours) and
 `OCPI-to-country-code` and `OCPI-to-party-id` (the partner's `EMSP` role from its
 credentials, left out if it registered none).
@@ -390,6 +391,7 @@ credentials, left out if it registered none).
 | `POST {response_url}` | the command's own URL | the result of a command. [Commands](../guides/ocpi-commands.md) |
 | `PUT {sessions}/{country_code}/{party_id}/{session_id}` | `sessions` RECEIVER | the session has not been sent yet, or a `PATCH` failed. [Push sessions](../guides/ocpi-sessions.md) |
 | `PATCH {sessions}/{country_code}/{party_id}/{session_id}` | `sessions` RECEIVER | the session changes: `kwh`, new `charging_periods`, `status`, `end_date_time`, always `last_updated` |
+| `POST {cdrs}` | `cdrs` RECEIVER | a session completed: its CDR, again until the partner accepts it, and on `cpms cdr resend` and `cpms cdr credit`. The partner's answer carries the CDR's URL in `Location`. [Send CDRs](../guides/ocpi-cdrs.md) |
 
 `{country_code}` and `{party_id}` are ours (`ocpi.country_code`, `ocpi.party_id`), as the
 objects' owner.
