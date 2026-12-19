@@ -33,6 +33,11 @@ type sessionRig struct {
 
 func newSessionRig(t *testing.T, store *statetest.Store, opts ...core.Option) *sessionRig {
 	t.Helper()
+	return newSessionRigWithConfig(t, store, sessionConfig(), opts...)
+}
+
+func newSessionRigWithConfig(t *testing.T, store *statetest.Store, cfg *config.Config, opts ...core.Option) *sessionRig {
+	t.Helper()
 	clk := clocktest.New(t0)
 	opts = append([]core.Option{
 		core.WithClock(clk.Now),
@@ -40,7 +45,7 @@ func newSessionRig(t *testing.T, store *statetest.Store, opts ...core.Option) *s
 		core.WithStore(store),
 		core.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
 	}, opts...)
-	svc := core.New(sessionConfig(), opts...)
+	svc := core.New(cfg, opts...)
 	t.Cleanup(svc.Close)
 	return &sessionRig{clk: clk, store: store, svc: svc}
 }
