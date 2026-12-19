@@ -540,8 +540,11 @@ func TestUnregisterDuringBackoffStopsTheRetry(t *testing.T) {
 	}
 }
 
-// If the bus lost events for the pusher, every EVSE is pushed once. Drops is
-// cumulative, so only a rise counts: the same total seen again is nothing.
+// If the bus lost events for the pusher, every EVSE is looked at once. Drops is
+// cumulative, so only a rise counts: the same total seen again is nothing. An
+// EVSE the partner already has in its current status gets no PATCH ("only
+// actual changes should be pushed", mod_locations.asciidoc § Flow and
+// Lifecycle), so the second round below sends nothing.
 func TestDropsPushEveryEVSEOncePerRise(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -573,13 +576,44 @@ func TestDropsPushEveryEVSEOncePerRise(t *testing.T) {
 		t.Error("an old drop count marked the EVSEs dirty again")
 	}
 
-	// A further rise is another round.
+	// A further rise is another round, in which the partner is found to
+	// have every status already.
 	r.core.setDrops(2)
 	r.pushRound(r.evses())
-	r.emsp.waitPatches(2 * r.evses())
 	eventually(t, "the round to end", func() bool { return r.pusher.Status().Pending == 0 })
-	if n := len(r.emsp.got()); n != 2*r.evses() {
-		t.Errorf("%d PATCHes, want %d", n, 2*r.evses())
+	if n := len(r.emsp.got()); n != r.evses() {
+		t.Errorf("%d PATCHes, want the %d of the first round only", n, r.evses())
+	}
+}
+
+// An EVSE that went away and came back to the status the partner has, inside
+// one debounce window, is no change: the partner gets no PATCH, which would
+// repeat its last one. A change that ends elsewhere, or a retry after a failed
+// PATCH, still goes out.
+func TestChangesThatCancelOutAreNotPushed(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.register()
+	r.connect()
+	r.pushRound(r.evses())
+	r.emsp.waitPatches(r.evses())
+
+	r.setStatus(0, core.StatusCharging)
+	r.core.flush(t)
+	r.waitTimer(1)
+	r.setStatus(0, core.StatusAvailable)
+	r.core.flush(t)
+	r.clk.Advance(r.debounce)
+	eventually(t, "the round to end", func() bool { return r.pusher.Status().Pending == 0 })
+	if n := len(r.emsp.got()); n != r.evses() {
+		t.Fatalf("%d PATCHes, want the %d of the first round: AVAILABLE, CHARGING, AVAILABLE is no change", n, r.evses())
+	}
+
+	// The next real change is pushed.
+	r.setStatus(0, core.StatusCharging)
+	r.pushRound(1)
+	if s := r.emsp.waitPatches(r.evses() + 1)[r.evses()].status(); s != "CHARGING" {
+		t.Errorf("status = %s, want CHARGING", s)
 	}
 }
 

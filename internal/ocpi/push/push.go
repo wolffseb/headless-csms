@@ -119,6 +119,14 @@ type worker struct {
 	charger string
 	// wake is the dirty flag: capacity one, set without blocking.
 	wake chan struct{}
+
+	// told is what the partner was last told, and where. Only the worker's
+	// goroutine touches it.
+	told struct {
+		target string
+		status core.EVSEStatus
+		ok     bool
+	}
 }
 
 // New builds a Pusher. Nothing runs until Start.
@@ -327,6 +335,8 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 	reg := p.opts.Registration.Registration()
 	if reg == nil {
 		p.log.Debug("not pushing an EVSE status: not registered with an OCPI partner", "evse", w.uid)
+		// A later registration may be a partner that knows nothing yet.
+		w.told.ok = false
 		return sent
 	}
 	endpoint, ok := credentials.PushEndpoint(reg)
@@ -351,6 +361,16 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 	}
 
 	target := patchURL(endpoint, cfg, w.uid)
+	// "Using PATCH mode, only actual changes should be pushed"
+	// (mod_locations.asciidoc § Flow and Lifecycle). Changes that coalesced
+	// into the debounce window and came back to the status the partner
+	// already has (AVAILABLE, CHARGING, AVAILABLE) are none, and a PATCH for
+	// them would repeat the last one byte for byte once last_updated falls in
+	// the same second.
+	if w.told.ok && w.told.target == target && w.told.status == evse.Status {
+		p.log.Debug("not pushing an EVSE status: the partner has it already", "evse", w.uid, "status", string(evse.Status))
+		return sent
+	}
 	// last_updated is when the status changed, not now: a retried PATCH
 	// still describes the moment it changed.
 	body := payload{Status: evse.Status, LastUpdated: ocpi.FormatDateTime(evse.LastUpdated)}
@@ -361,6 +381,7 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 		p.mu.Lock()
 		p.status.LastSuccess = p.now()
 		p.mu.Unlock()
+		w.told.target, w.told.status, w.told.ok = target, evse.Status, true
 		p.log.Debug("pushed EVSE status", "evse", w.uid, "status", string(evse.Status))
 		return sent
 	case ctx.Err() != nil:
