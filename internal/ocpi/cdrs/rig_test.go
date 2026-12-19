@@ -85,6 +85,8 @@ type fakeEMSP struct {
 	// leaves it to answers.
 	byID func(id string) *answer
 	hold chan struct{}
+	// aborted counts held requests the sender cancelled.
+	aborted int
 	// noCDRs leaves the cdrs receiver out of the version details.
 	noCDRs bool
 }
@@ -139,7 +141,14 @@ func (f *fakeEMSP) serveCDR(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 
 	if hold != nil {
-		<-hold
+		select {
+		case <-hold:
+		case <-r.Context().Done():
+			// The sender gave up on the request.
+			f.mu.Lock()
+			f.aborted++
+			f.mu.Unlock()
+		}
 	}
 	var a answer
 	if answers != nil {

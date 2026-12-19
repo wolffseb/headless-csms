@@ -109,6 +109,9 @@ type Core interface {
 type Registration interface {
 	Registration() *state.OCPIRegistration
 	Client() *client.Client
+	// Begin scopes a call to the registration read from Registration, see
+	// credentials.Registrar.Begin.
+	Begin(ctx context.Context, registration time.Time) (context.Context, context.CancelFunc, bool)
 	OnRegistered(fn func())
 }
 
@@ -436,6 +439,13 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 		return parked
 	}
 
+	bctx, ended, ok := s.opts.Registration.Begin(ctx, reg.RegisteredAt)
+	if !ok {
+		s.log.Debug("not sending a CDR: the registration ended; it is sent when one registers", "cdr_id", c.ID)
+		return parked
+	}
+	defer ended()
+
 	// The attempt is written down before the request goes out: if cpms is
 	// stopped with the request on the wire, the next start knows the partner
 	// may hold the CDR.
@@ -455,13 +465,20 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 	if timeout <= 0 {
 		timeout = client.DefaultTimeout
 	}
-	rctx, cancel := context.WithTimeout(ocpi.WithRouting(ctx, routing(cfg, reg)), timeout)
+	rctx, cancel := context.WithTimeout(ocpi.WithRouting(bctx, routing(cfg, reg)), timeout)
 	defer cancel()
 	resp, err := s.opts.Registration.Client().Post(rctx, endpoint, wire(c))
 	if ctx.Err() != nil {
 		// Shutting down: the request may or may not have got through, and the
 		// CDR stays marked unconfirmed.
 		return done
+	}
+	if bctx.Err() != nil {
+		// The registration ended with the request on the wire: it was
+		// cancelled, may or may not have got through (the CDR stays marked
+		// unconfirmed), and goes to the next partner that registers.
+		s.log.Info("a CDR request was cancelled: the registration ended", "cdr_id", c.ID)
+		return parked
 	}
 
 	r := judge(resp, err)

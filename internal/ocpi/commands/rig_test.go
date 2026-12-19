@@ -214,6 +214,8 @@ type emsp struct {
 	posts map[string][]post
 	// status answers a name's POSTs with that HTTP status; 0 means success.
 	status map[string]int
+	// hold, when set for a name, runs inside the handler before it answers.
+	hold map[string]func(ctx context.Context)
 }
 
 type post struct {
@@ -235,8 +237,11 @@ func newEMSP(t *testing.T) *emsp {
 		_ = json.Unmarshal(raw, &p.body)
 		e.mu.Lock()
 		e.posts[name] = append(e.posts[name], p)
-		status := e.status[name]
+		status, hold := e.status[name], e.hold[name]
 		e.mu.Unlock()
+		if hold != nil {
+			hold(r.Context())
+		}
 		if status != 0 {
 			http.Error(w, "boom", status)
 			return
@@ -417,6 +422,9 @@ type partnerState struct {
 	log   *slog.Logger
 	// origin is the one scheme://host:port the partner has; empty allows any.
 	origin string
+	// scoped are the calls opened with Begin; replacing the registration
+	// cancels them, as unregistering does.
+	scoped []context.CancelFunc
 }
 
 func newPartner(log *slog.Logger) partner {
@@ -427,6 +435,12 @@ func newPartner(log *slog.Logger) partner {
 func (p *partnerState) set(at time.Time, token string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if !at.Equal(p.at) {
+		for _, cancel := range p.scoped {
+			cancel()
+		}
+		p.scoped = nil
+	}
 	p.at, p.token = at, token
 }
 
@@ -447,6 +461,17 @@ func (p *partnerState) Registered() time.Time {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.at
+}
+
+func (p *partnerState) Begin(ctx context.Context, registration time.Time) (context.Context, context.CancelFunc, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !registration.Equal(p.at) {
+		return ctx, func() {}, false
+	}
+	c, cancel := context.WithCancel(ctx)
+	p.scoped = append(p.scoped, cancel)
+	return c, cancel, true
 }
 
 func (p *partnerState) ClientFor(registration time.Time) (*client.Client, bool) {
