@@ -206,6 +206,10 @@ type Service struct {
 	mu           sync.RWMutex
 	cps          map[string]*chargePointState
 	reservations map[int]*reservation
+	// ended are the newest reservations that ended while the station may still
+	// hold them, for a session that redeems one late (see rememberEndedLocked).
+	// In memory only.
+	ended []Reservation
 	// profiles are the charging profiles the station accepted, as sent.
 	profiles []ChargingProfile
 	txSeq    uint64

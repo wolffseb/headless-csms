@@ -108,6 +108,33 @@ func TestReservationRedeemedOffline(t *testing.T) {
 // record the session regardless and leave no reservation behind.
 func TestOrphanedReservationRedeemedOffline(t *testing.T) {
 	t.Parallel()
+	orphanedReservationRedeemedOffline(t, nil)
+}
+
+// TestOrphanedOCPIReservationRedeemedOfflineKeepsItsToken is the same case for
+// a reservation an OCPI partner made (#44, gap 4). The partner was told the
+// RESERVE_NOW timed out, and no Session was made for it. The station redeems it
+// offline all the same, and the session that results is the partner's: it has
+// the token and authorization_reference of the RESERVE_NOW, or it would never
+// be sent, and no CDR would follow.
+func TestOrphanedOCPIReservationRedeemedOfflineKeepsItsToken(t *testing.T) {
+	t.Parallel()
+	token := core.CdrToken{CountryCode: "NL", PartyID: "ABC", UID: testTag, Type: "RFID", ContractID: "NL-ABC-C00012345-X"}
+	r := orphanedReservationRedeemedOffline(t, &control.ReserveParams{
+		Source: "ocpi", Token: &token, AuthorizationReference: "ref-orphan", IDTag: testTag,
+	})
+	var tx core.Session
+	for _, se := range r.core.Sessions() {
+		tx = se
+	}
+	if n := len(r.core.Sessions()); n != 1 || tx.Token == nil || *tx.Token != token ||
+		tx.AuthorizationReference != "ref-orphan" || tx.AuthMethod != core.AuthCommand {
+		t.Errorf("sessions = %+v, want one with the RESERVE_NOW's token and reference", r.core.Sessions())
+	}
+}
+
+func orphanedReservationRedeemedOffline(t *testing.T, params *control.ReserveParams) *simRig {
+	t.Helper()
 
 	var p *ocpptest.Proxy
 	rclk := clocktest.New(time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC))
@@ -118,7 +145,12 @@ func TestOrphanedReservationRedeemedOffline(t *testing.T) {
 
 	reserved := make(chan error, 1)
 	go func() {
-		_, err := r.ctl.Reserve(context.Background(), control.ReserveParams{EVSEUID: "EVSE-1", Source: "cli"})
+		p := control.ReserveParams{Source: "cli"}
+		if params != nil {
+			p = *params
+		}
+		p.EVSEUID = "EVSE-1"
+		_, err := r.ctl.Reserve(context.Background(), p)
 		reserved <- err
 	}()
 	// Let ReserveNow through, and nothing after it: the cancel must not
@@ -156,4 +188,5 @@ func TestOrphanedReservationRedeemedOffline(t *testing.T) {
 		t.Errorf("reservations after the replay = %+v, want none", snap.Reservations)
 	}
 	r.waitFor(t, "EVSE-1 to be available again", func() bool { return r.status("EVSE-1") == core.StatusAvailable })
+	return r
 }

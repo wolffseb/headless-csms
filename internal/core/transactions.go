@@ -138,7 +138,7 @@ func (s *Service) StartTransaction(cpID string, t TransactionStart) Transaction 
 	}
 
 	var events []Event
-	var redeemed *Reservation
+	var redeemed, late *Reservation
 	s.txSeq++
 	tx := &Transaction{
 		ID: t.ID, EVSEUID: uid, ConnectorID: t.ConnectorID,
@@ -152,6 +152,13 @@ func (s *Service) StartTransaction(cpID string, t TransactionStart) Transaction 
 		res := r.Reservation
 		redeemed = &res
 		events = append(events, s.endLocked(r, ReservationConsumed)...)
+	} else if r := s.endedReservationLocked(cpID, uid, t); r != nil {
+		// A reservation cpms had already ended (its expiry passed, or its
+		// ReserveNow timed out) that the station held after all, and redeemed
+		// while offline. The session is the eMSP's: it carries the token.
+		s.log.Warn("a session redeems a reservation cpms had already ended",
+			"charge_point", cpID, "evse", uid, "reservation_id", r.ID)
+		late = r
 	} else if r := s.reservationOnEVSELocked(cpID, uid); r != nil {
 		s.log.Warn("a session started on a reserved EVSE with a tag other than the reserved one; the station has dropped or consumed the reservation, dropping it",
 			"charge_point", cpID, "evse", uid, "reservation_id", r.ID,
@@ -161,7 +168,7 @@ func (s *Service) StartTransaction(cpID string, t TransactionStart) Transaction 
 	cp.transactions[t.ID] = tx
 	cp.lastSeen = s.now()
 	out := *tx
-	_, sessionEvents := s.startSessionLocked(cp, tx, redeemed)
+	_, sessionEvents := s.startSessionLocked(cp, tx, redeemed, late)
 	s.mu.Unlock()
 
 	if err := s.persist(); err != nil {

@@ -382,7 +382,10 @@ func (s *Service) currency() string {
 }
 
 // startSessionLocked opens the session for a transaction that has just
-// started. res is the reservation it redeems, if any.
+// started. res is the reservation it redeems, if any; late is one cpms had
+// already ended that the station redeemed all the same (see
+// rememberEndedLocked), whose token and reference the new session takes, as
+// if it were res but as a Session of its own.
 //
 // Which token and authorization_reference it carries, in the order they
 // are applied, the later replacing the earlier (OCPI: "the last given value
@@ -397,7 +400,7 @@ func (s *Service) currency() string {
 //
 // With no token from any of them the session has none (see Session.Token),
 // and its method is AuthWhitelist: cpms let the tag in on its own list.
-func (s *Service) startSessionLocked(cp *chargePointState, tx *Transaction, res *Reservation) (Session, []Event) {
+func (s *Service) startSessionLocked(cp *chargePointState, tx *Transaction, res, late *Reservation) (Session, []Event) {
 	// The Session of the reservation this transaction redeems goes on as the
 	// same object: "When a reservation results in a charging session for the
 	// same Token, the Session object status [is set] to: ACTIVE"
@@ -446,6 +449,9 @@ func (s *Service) startSessionLocked(cp *chargePointState, tx *Transaction, res 
 		}
 	}
 
+	if res == nil {
+		res = late
+	}
 	if res != nil && res.Token != nil {
 		t := *res.Token
 		se.Token, se.AuthMethod, se.AuthorizationReference = &t, AuthCommand, res.AuthorizationReference
