@@ -669,3 +669,19 @@ func TestConnectorStandardsAddedIn230(t *testing.T) {
 		})
 	}
 }
+
+// TestTokenCIsOptional: without ocpi.token_c cpms generates TOKEN_C per
+// registration, as OCPI's credentials POST and PUT require.
+func TestTokenCIsOptional(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.Parse(strings.NewReader(strings.Replace(baseYAML, "  token_c: \"token-c-secret\"\n", "", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.OCPI.TokenC != "" {
+		t.Fatalf("token_c = %q", cfg.OCPI.TokenC)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("a config without token_c is invalid: %v", err)
+	}
+}

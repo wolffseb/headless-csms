@@ -64,19 +64,21 @@ an active reservation, and the token of a `START_SESSION` for 15 minutes. See
 | `party_id` | yes | | Three uppercase letters, for example `EXA`. |
 | `public_base_url` | yes | | The OCPI root advertised to the partner. Its host must be reachable from the partner. Its **path** is where cpms serves: `http://192.168.1.10:8080/ocpi` serves under `/ocpi`. |
 | `token_a` | yes | | Handed to the partner out of band to start [registration](../guides/ocpi-partner.md). |
-| `token_c` | yes | | What the partner authenticates with once registered. |
+| `token_c` | | generated | A fixed `TOKEN_C` to hand out on every registration and update. Without it cpms generates a new one each time, as OCPI requires, and keeps it in `state.json`. Setting it is a deliberate deviation from OCPI. |
 | `business_name` | | `location.name` | The name in our OCPI credentials. At most 100 characters. |
 | `currency` | | `EUR` | The ISO 4217 currency of the [sessions](../guides/ocpi-sessions.md) cpms reports (`Session.currency`): three uppercase letters. |
 | `authorize_timeout` | | `5s` | How long cpms waits for the partner to answer a [real-time authorization](../guides/ocpi-tokens.md#real-time-authorization) while the station waits for its answer. At most `20s`. |
 | `push.debounce` | | `500ms` | How long to wait after an EVSE's status changes, or a session changes, before [pushing it](../guides/ocpi-push.md). Changes inside the wait become one `PATCH`. |
 | `push.max_retries` | | `5` | Retries after the first attempt, with backoff, before the change is dropped. Applies to the session push too. |
 
-Both tokens must be 8 to 64 printable ASCII characters without whitespace, and they must differ.
+Both tokens (`token_c` when set) must be 8 to 64 printable ASCII characters without whitespace, and they must differ.
 
-??? question "Why is `token_c` fixed in config?"
-    OCPI implementations usually generate it during the handshake. cpms takes it from
-    config so that `config.yaml` stays read-only and there is one source of truth for our
-    own tokens.
+??? question "Why can `token_c` be fixed in config?"
+    OCPI has the server generate `TOKEN_C` during the handshake and again on every
+    credentials `PUT`, and so does cpms by default. A fixed `token_c` is for a test setup
+    that wants to know the partner's token in advance. It deviates from OCPI: the partner
+    gets the same token on every registration and update, and a former partner keeps a
+    token that works for the next one. Rotate it whenever the partner changes.
 
 ## `location`
 
@@ -142,7 +144,6 @@ ocpi:
   party_id: EXA
   public_base_url: http://192.168.1.10:8080/ocpi
   token_a: "change-me-token-a"
-  token_c: "change-me-token-c"
 location:
   id: SITE-01
   address: Example Street 1

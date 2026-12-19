@@ -100,7 +100,7 @@ func TestEmptyListsAreWrittenAsArrays(t *testing.T) {
 	}
 
 	data := readFile(t, path)
-	for _, want := range []string{`"reservations": []`, `"transactions": []`, `"charging_profiles": []`, `"version": 5`} {
+	for _, want := range []string{`"reservations": []`, `"transactions": []`, `"charging_profiles": []`, `"version": 7`} {
 		if !strings.Contains(data, want) {
 			t.Errorf("file does not contain %s:\n%s", want, data)
 		}
@@ -359,6 +359,7 @@ func full(at time.Time) State {
 		OCPI: &OCPIRegistration{
 			RegisteredAt: at,
 			TokenB:       "token-b",
+			TokenC:       "token-c",
 			VersionsURL:  "https://emsp.example/ocpi/versions",
 			Version:      "2.3.0",
 			Endpoints:    []Endpoint{{Identifier: "commands", Role: "RECEIVER", URL: "https://emsp.example/ocpi/2.3.0/commands"}},
@@ -536,7 +537,7 @@ func TestOpenMigratesVersion1(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := readFile(t, path)
-	for _, want := range []string{`"version": 5`, `"charging_profiles": []`, `"next_charging_profile_id": 3`, `"next_reservation_id": 4`} {
+	for _, want := range []string{`"version": 7`, `"charging_profiles": []`, `"next_charging_profile_id": 3`, `"next_reservation_id": 4`} {
 		if !strings.Contains(data, want) {
 			t.Errorf("migrated file lacks %s:\n%s", want, data)
 		}
@@ -545,7 +546,7 @@ func TestOpenMigratesVersion1(t *testing.T) {
 
 // A version 2 file has no reservations[].response_registration, which decodes
 // as the zero time; it keeps its reservations, and the next write is
-// version 5.
+// version 4.
 func TestOpenMigratesVersion2(t *testing.T) {
 	t.Parallel()
 
@@ -565,8 +566,8 @@ func TestOpenMigratesVersion2(t *testing.T) {
 `)
 	s := mustOpen(t, path)
 	st := s.Get()
-	if st.Version != 5 || Version != 5 {
-		t.Errorf("version = %d (const %d), want 5", st.Version, Version)
+	if st.Version != 7 || Version != 7 {
+		t.Errorf("version = %d (const %d), want 4", st.Version, Version)
 	}
 	if len(st.Reservations) != 1 || st.Reservations[0].ID != 3 ||
 		st.Reservations[0].ResponseURL != "https://emsp.example/result/r1" ||
@@ -579,7 +580,7 @@ func TestOpenMigratesVersion2(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := readFile(t, path)
-	for _, want := range []string{`"version": 5`, `"response_registration": "2030-01-01T00:00:00Z"`, `"next_charging_profile_id": 5`} {
+	for _, want := range []string{`"version": 7`, `"response_registration": "2030-01-01T00:00:00Z"`, `"next_charging_profile_id": 5`} {
 		if !strings.Contains(data, want) {
 			t.Errorf("migrated file lacks %s:\n%s", want, data)
 		}
@@ -589,7 +590,7 @@ func TestOpenMigratesVersion2(t *testing.T) {
 	}
 }
 
-// A version 1 file still opens and is written as version 5.
+// A version 1 file still opens and is written as version 4.
 func TestOpenWritesVersion1AsCurrent(t *testing.T) {
 	t.Parallel()
 
@@ -599,14 +600,14 @@ func TestOpenWritesVersion1AsCurrent(t *testing.T) {
 	if err := s.Update(func(st *State) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if data := readFile(t, path); !strings.Contains(data, `"version": 5`) {
-		t.Errorf("version 1 file rewritten without version 5:\n%s", data)
+	if data := readFile(t, path); !strings.Contains(data, `"version": 7`) {
+		t.Errorf("version 1 file rewritten without version 4:\n%s", data)
 	}
 }
 
 // A version 3 file has no sessions and no reservation token: it keeps
 // everything it had, reads as an empty session history, and is written as
-// version 5 with the new fields once they are used.
+// version 4 with the new fields once they are used.
 func TestOpenMigratesVersion3(t *testing.T) {
 	t.Parallel()
 
@@ -626,7 +627,7 @@ func TestOpenMigratesVersion3(t *testing.T) {
 `)
 	s := mustOpen(t, path)
 	st := s.Get()
-	if st.Version != 5 || st.Sessions == nil || len(st.Sessions) != 0 {
+	if st.Version != 7 || st.Sessions == nil || len(st.Sessions) != 0 {
 		t.Errorf("version 3 file read as version %d, sessions %v", st.Version, st.Sessions)
 	}
 	if len(st.Reservations) != 1 || st.Reservations[0].Token != nil || st.Reservations[0].AuthorizationReference != "" ||
@@ -647,7 +648,7 @@ func TestOpenMigratesVersion3(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"version": 5`, `"authorization_reference": "ref-1"`, `"contract_id": "NL-ABC-C1"`, `"volume": 1.5`} {
+	for _, want := range []string{`"version": 7`, `"authorization_reference": "ref-1"`, `"contract_id": "NL-ABC-C1"`, `"volume": 1.5`} {
 		if data := readFile(t, path); !strings.Contains(data, want) {
 			t.Errorf("migrated file lacks %s:\n%s", want, data)
 		}
@@ -681,5 +682,31 @@ func TestGetDeepCopiesChargingProfiles(t *testing.T) {
 	again := s.Get().ChargingProfiles[0]
 	if again.Periods[0].Limit != 20000.5 || *again.Periods[0].Phases != 3 || again.ValidTo.IsZero() {
 		t.Errorf("Get leaked the store's profile: %+v", again)
+	}
+}
+
+func TestOpenMigratesVersion4(t *testing.T) {
+	t.Parallel()
+
+	// A version 4 registration has no token_c: it reads as "", which the
+	// credentials module takes to mean the configured ocpi.token_c.
+	path := filepath.Join(t.TempDir(), "state.json")
+	writeFile(t, path, `{
+  "version": 4,
+  "ocpi": {"registered_at": "2030-01-01T00:00:00Z", "token_b": "tb", "versions_url": "http://x/versions",
+    "version": "2.3.0", "endpoints": [], "roles": [{"role": "EMSP", "country_code": "NL", "party_id": "ABC"}]},
+  "next_reservation_id": 1, "next_transaction_id": 1, "reservations": [], "transactions": [], "charging_profiles": [], "sessions": []
+}
+`)
+	s := mustOpen(t, path)
+	st := s.Get()
+	if st.Version != 7 || st.OCPI == nil || st.OCPI.TokenB != "tb" || st.OCPI.TokenC != "" {
+		t.Fatalf("version 4 file read as %+v", st)
+	}
+	if err := s.Update(func(st *State) error { st.OCPI.TokenC = "generated"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if data := readFile(t, path); !strings.Contains(data, `"version": 7`) || !strings.Contains(data, `"token_c": "generated"`) {
+		t.Errorf("written back:\n%s", data)
 	}
 }
