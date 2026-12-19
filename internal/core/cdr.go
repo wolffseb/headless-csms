@@ -231,35 +231,30 @@ func (s *Service) BuildCDR(se Session, id string, now time.Time) (CDR, bool) {
 		c.CountryCode, c.PartyID = s.cfg.OCPI.CountryCode, s.cfg.OCPI.PartyID
 	}
 
-	// The periods: starts clamped into [start, end], lengths from the starts.
-	starts := make([]time.Time, len(se.Periods))
-	for i, p := range se.Periods {
-		st := p.Start.UTC().Truncate(time.Millisecond)
-		starts[i] = minTime(maxTime(st, start), end)
+	// The periods: starts clamped into [start, end]. A period that the
+	// clamping makes start where the one before does (a reading time-stamped
+	// after the stop) is folded into it, so starts strictly increase and the
+	// energy still adds up.
+	type span struct {
+		start time.Time
+		wh    int
 	}
-	lengths := make([]int64, len(starts))
-	for i := range starts {
-		next := end
-		if i+1 < len(starts) {
-			next = maxTime(starts[i+1], starts[i])
-		}
-		lengths[i] = max(next.Sub(starts[i]).Milliseconds(), 0)
-	}
-	timeShares := splitTime(cost.TimeE4, lengths)
+	var spans []span
 	var energy int
-	for i, p := range se.Periods {
+	for _, p := range se.Periods {
+		st := minTime(maxTime(p.Start.UTC().Truncate(time.Millisecond), start), end)
 		wh := int(p.Energy()*1000 + 0.5)
 		energy += wh
-		cp := CDRPeriod{Start: starts[i], EnergyWh: wh}
-		if tariff.HasTime() {
-			cp.TimeE4 = timeShares[i]
+		if n := len(spans); n > 0 && !st.After(spans[n-1].start) {
+			spans[n-1].wh += wh
+			continue
 		}
-		c.Periods = append(c.Periods, cp)
+		spans = append(spans, span{st, wh})
 	}
-	if len(c.Periods) == 0 {
+	if len(spans) == 0 {
 		// Session.complete guarantees a period; a record without one (written
 		// by hand) is still a CDR, and a CDR needs one.
-		c.Periods = []CDRPeriod{{Start: start, EnergyWh: se.EnergyWh, TimeE4: cost.TimeE4}}
+		spans = []span{{start, se.EnergyWh}}
 		energy = se.EnergyWh
 	}
 	if diff := se.EnergyWh - energy; diff != 0 {
@@ -268,8 +263,23 @@ func (s *Service) BuildCDR(se Session, id string, now time.Time) (CDR, bool) {
 		// itself and with the session's kwh.
 		s.log.Warn("the periods of a session do not add up to its energy; correcting the last in its CDR",
 			"session_id", se.ID, "periods_wh", energy, "session_wh", se.EnergyWh)
-		last := &c.Periods[len(c.Periods)-1]
-		last.EnergyWh = max(last.EnergyWh+diff, 0)
+		spans[len(spans)-1].wh = max(spans[len(spans)-1].wh+diff, 0)
+	}
+	lengths := make([]int64, len(spans))
+	for i := range spans {
+		next := end
+		if i+1 < len(spans) {
+			next = spans[i+1].start
+		}
+		lengths[i] = max(next.Sub(spans[i].start).Milliseconds(), 0)
+	}
+	timeShares := splitTime(cost.TimeE4, lengths)
+	for i, sp := range spans {
+		cp := CDRPeriod{Start: sp.start, EnergyWh: sp.wh}
+		if tariff.HasTime() {
+			cp.TimeE4 = timeShares[i]
+		}
+		c.Periods = append(c.Periods, cp)
 	}
 	return c, true
 }
@@ -511,4 +521,20 @@ func (s *Service) CreditCDR(id string) (CDR, error) {
 // millisecond, and later than prev.
 func (s *Service) nextCDRUpdatedLocked(prev time.Time) time.Time {
 	return s.nextUpdatedLocked(prev)
+}
+
+// CDRCounts says how many CDRs are not delivered yet (pending), and how many
+// the partner refused for good (rejected), for the status report.
+func (s *Service) CDRCounts() (pending, rejected int) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, c := range s.cdrs {
+		switch c.Send.State {
+		case CDRPending:
+			pending++
+		case CDRRejected:
+			rejected++
+		}
+	}
+	return pending, rejected
 }

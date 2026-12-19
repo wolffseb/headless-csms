@@ -97,10 +97,14 @@ type CDRTariff struct {
 // component of price 0.00).
 func (t CDRTariff) Free() bool { return t.EnergyPrice == 0 && t.TimePrice == 0 && t.FlatFee == 0 }
 
-// HasEnergy, HasTime and HasFlat say which price components the tariff has.
+// HasEnergy reports whether the tariff has an ENERGY price component.
 func (t CDRTariff) HasEnergy() bool { return t.EnergyPrice > 0 }
-func (t CDRTariff) HasTime() bool   { return t.TimePrice > 0 }
-func (t CDRTariff) HasFlat() bool   { return t.FlatFee > 0 }
+
+// HasTime reports whether the tariff has a TIME price component.
+func (t CDRTariff) HasTime() bool { return t.TimePrice > 0 }
+
+// HasFlat reports whether the tariff has a FLAT price component.
+func (t CDRTariff) HasFlat() bool { return t.FlatFee > 0 }
 
 // Cost is what a tariff makes of a session.
 type Cost struct {

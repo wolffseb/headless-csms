@@ -534,3 +534,40 @@ func TestCDREvents(t *testing.T) {
 		t.Errorf("CDR events = %v, want pending, accepted, pending", details)
 	}
 }
+
+// A station's clock can put readings after the stop. A CDR's periods never
+// start after its end, and never at the same time as the one before: those
+// readings' energy is folded into the period that starts at the end.
+// mod_cdrs.asciidoc, ChargingPeriod: "A period ends when the next period
+// starts. The last period ends when the session ends."
+func TestCDRPeriodsStayWithinTheSession(t *testing.T) {
+	t.Parallel()
+	r := newCDRRig(t, statetest.New(t))
+	r.svc.GrantAuthorization(core.Authorization{IDTag: "TAG-A", Token: emspToken, Method: core.AuthCommand}, time.Minute)
+	r.start("1", 1, "TAG-A", 0)
+	r.reading("1", 1, 2*time.Minute, 100)
+	r.reading("1", 1, 10*time.Minute, 300)
+	r.reading("1", 1, 20*time.Minute, 600)
+	r.clk.Advance(5 * time.Minute)
+	r.svc.StopTransaction(testCP, "1", 1000, "Local", r.clk.Now())
+
+	c := r.cdr(t, "1")
+	if r.session(t, "1").EnergyWh != 1000 || c.TotalEnergyWh != 1000 {
+		t.Fatalf("energy: session %d, CDR %d", r.session(t, "1").EnergyWh, c.TotalEnergyWh)
+	}
+	var sum int
+	prev := time.Time{}
+	for i, p := range c.Periods {
+		sum += p.EnergyWh
+		if i > 0 && !p.Start.After(prev) {
+			t.Errorf("period %d starts %v, not after %v", i, p.Start, prev)
+		}
+		if p.Start.After(c.EndedAt) || p.Start.Before(c.StartedAt) {
+			t.Errorf("period %d starts %v, outside [%v, %v]", i, p.Start, c.StartedAt, c.EndedAt)
+		}
+		prev = p.Start
+	}
+	if sum != 1000 || len(c.Periods) != 3 {
+		t.Errorf("periods %+v add up to %d Wh", c.Periods, sum)
+	}
+}

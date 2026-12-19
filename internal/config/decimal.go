@@ -48,8 +48,6 @@ func (d Decimal) Units() int64 { return d.units }
 // String is the value as the operator wrote it.
 func (d Decimal) String() string { return d.raw }
 
-func (d Decimal) unset() bool { return d.raw == "" }
-
 // UnmarshalYAML captures the scalar as written.
 func (d *Decimal) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind == yaml.ScalarNode {
