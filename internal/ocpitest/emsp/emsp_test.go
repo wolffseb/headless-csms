@@ -607,3 +607,41 @@ func TestHTTP400IsOnlyForABodyThatIsNotJSON(t *testing.T) {
 	expectViolations(t, m, "HTTP 400 for a request whose body is valid JSON", "HTTP 400 for a request whose body is valid JSON",
 		"HTTP 400 for a request whose body is valid JSON")
 }
+
+// mod_sessions.asciidoc § SessionStatus enum: RESERVATION is "started due to a
+// reservation, charging has not yet started": no energy and no periods, and a
+// session that has left it does not come back. A reservation can end without
+// charging, COMPLETED with no energy (§ Reservation).
+func TestSessionReservationRules(t *testing.T) {
+	t.Parallel()
+	m, _ := newRegistered(t)
+	put := func(id string, body map[string]any) {
+		t.Helper()
+		send(t, m, cpoRequest{method: http.MethodPut, path: "/2.3.0/sessions/DE/EXA/" + id, body: body})
+	}
+	patch := func(id string, body map[string]any) {
+		t.Helper()
+		send(t, m, cpoRequest{method: http.MethodPatch, path: "/2.3.0/sessions/DE/EXA/" + id, body: body})
+	}
+
+	put("R1", session("R1", "RESERVATION", "2026-01-01T10:00:00Z"))
+	patch("R1", map[string]any{"status": "ACTIVE", "start_date_time": "2026-01-01T10:20:00Z", "kwh": 0, "last_updated": "2026-01-01T10:20:00Z"})
+	m.RequireNoViolations(t)
+	patch("R1", map[string]any{"status": "RESERVATION", "last_updated": "2026-01-01T10:21:00Z"})
+	expectViolations(t, m, "went back to RESERVATION from ACTIVE")
+
+	// A reservation that is never used.
+	put("R2", session("R2", "RESERVATION", "2026-01-01T10:00:00Z"))
+	patch("R2", map[string]any{"status": "COMPLETED", "kwh": 0, "end_date_time": "2026-01-01T10:30:00Z", "last_updated": "2026-01-01T10:30:00Z"})
+	m.RequireNoViolations(t)
+
+	// Energy before charging has started.
+	bad := session("R3", "RESERVATION", "2026-01-01T10:00:00Z")
+	bad["kwh"] = 2.5
+	put("R3", bad)
+	expectViolations(t, m, "a RESERVATION Session has kwh")
+	bad = session("R4", "RESERVATION", "2026-01-01T10:00:00Z")
+	bad["charging_periods"] = []any{map[string]any{"start_date_time": "2026-01-01T10:00:00Z", "dimensions": []any{map[string]any{"type": "ENERGY", "volume": 0}}}}
+	put("R4", bad)
+	expectViolations(t, m, "a RESERVATION Session has charging periods")
+}
