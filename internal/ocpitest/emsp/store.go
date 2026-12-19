@@ -84,6 +84,28 @@ type AuthRequest struct {
 type authRef struct {
 	tokenUID, locationID, evseUID, ref, source string
 	at                                         time.Time
+	// cmd is the command that gave it, nil for a real-time authorization.
+	cmd *CommandRecord
+}
+
+// refused reports whether the command the reference came with was turned
+// down, by the CPO's response or by its first result: the reference then
+// belongs to no Session ("relevant to this Session", mod_sessions.asciidoc,
+// Session object, authorization_reference). Call with the mock's lock held.
+func (a authRef) refused() bool {
+	if a.cmd == nil {
+		return false
+	}
+	if a.cmd.Response != nil && a.cmd.Response["result"] != "ACCEPTED" {
+		return true
+	}
+	return len(a.cmd.Results) > 0 && a.cmd.Results[0]["result"] != "ACCEPTED"
+}
+
+// pending reports whether the command's outcome is not known yet. Call with
+// the mock's lock held.
+func (a authRef) pending() bool {
+	return a.cmd != nil && len(a.cmd.Results) == 0
 }
 
 type store struct {
