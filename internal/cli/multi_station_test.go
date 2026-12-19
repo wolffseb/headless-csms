@@ -98,6 +98,16 @@ func (m *multiStation) waitCharger(what, id string, cond func(socket.ChargerStat
 	return got
 }
 
+// charging is a session the station itself has learned of. cpms knows a
+// transaction once it has processed StartTransaction, but the station only
+// learns its id from the StartTransaction.conf and reports Charging after
+// that; until then it cannot match a RemoteStopTransaction for the id and
+// answers Rejected (OCPP 1.6 section 5.11: it "SHALL" only stop a transaction
+// it knows). So wait for the Charging status before stopping.
+func charging(ch socket.ChargerStatus) bool {
+	return ch.EVSEs[0].Status == "CHARGING" && ch.EVSEs[0].Transaction != nil
+}
+
 func availableAndOnline(ch socket.ChargerStatus) bool {
 	return ch.ChargePoint.Online && len(ch.EVSEs) == 1 && ch.EVSEs[0].Status == "AVAILABLE"
 }
@@ -120,9 +130,7 @@ func TestTwoChargersOnOneRun(t *testing.T) {
 		{"PRUESTEL_001-1", "PRUESTEL_001", "RFID_PRUESTEL_001"},
 	} {
 		m.mustCPMS("start", "--evse", c.evse, "--tag", c.tag)
-		ch := m.waitCharger(c.evse+" to charge for "+c.tag, c.charger, func(ch socket.ChargerStatus) bool {
-			return ch.EVSEs[0].Transaction != nil
-		})
+		ch := m.waitCharger(c.evse+" to charge for "+c.tag, c.charger, charging)
 		if tx := ch.EVSEs[0].Transaction; tx.IDTag != c.tag || ch.EVSEs[0].UID != c.evse {
 			t.Errorf("%s: session %+v on %s, want tag %s", c.charger, tx, ch.EVSEs[0].UID, c.tag)
 		}
@@ -130,9 +138,7 @@ func TestTwoChargersOnOneRun(t *testing.T) {
 		// Stopping on one EVSE leaves the other charger's session alone.
 		if c.charger == "PRUESTEL_000" {
 			m.mustCPMS("start", "--evse", "PRUESTEL_001-1")
-			m.waitCharger("PRUESTEL_001-1 to charge", "PRUESTEL_001", func(ch socket.ChargerStatus) bool {
-				return ch.EVSEs[0].Transaction != nil
-			})
+			m.waitCharger("PRUESTEL_001-1 to charge", "PRUESTEL_001", charging)
 			m.mustCPMS("stop", "--evse", c.evse)
 			m.waitCharger("the session to end", c.charger, func(ch socket.ChargerStatus) bool {
 				return ch.EVSEs[0].Transaction == nil

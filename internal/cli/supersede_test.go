@@ -38,7 +38,8 @@ func TestRestartedStationStartingAgainCanBeStopped(t *testing.T) {
 	s.mustCPMS("start")
 	second := s.waitStatus("a second session", func(st socket.Status) bool {
 		tx := st.EVSEs[0].Transaction
-		return tx != nil && tx.ID != first.ID
+		// Charging: the station has the id, so it can match the stop below.
+		return st.EVSEs[0].Status == "CHARGING" && tx != nil && tx.ID != first.ID
 	}).EVSEs[0].Transaction
 
 	if out := s.mustCPMS("stop"); !strings.Contains(out, "EVSE-1 remote stop accepted") {
@@ -67,7 +68,7 @@ func TestStopAndLimitWithTx(t *testing.T) {
 	})
 
 	s.mustCPMS("start")
-	real := s.waitStatus("the session", func(st socket.Status) bool { return st.EVSEs[0].Transaction != nil }).EVSEs[0].Transaction
+	real := s.waitStatus("the session", func(st socket.Status) bool { return st.EVSEs[0].Status == "CHARGING" && st.EVSEs[0].Transaction != nil }).EVSEs[0].Transaction
 
 	// The second session is one an older cpms left behind.
 	s.stopRun()

@@ -87,7 +87,8 @@ func TestLimitWhileReserved(t *testing.T) {
 
 	s.mustCPMS("start")
 	st = s.waitStatus("the session to redeem the reservation", func(st socket.Status) bool {
-		return st.EVSEs[0].Transaction != nil && st.EVSEs[0].Reservation == nil
+		// Charging: the station has the transaction id, so a Tx profile and a stop can name it.
+		return st.EVSEs[0].Status == "CHARGING" && st.EVSEs[0].Transaction != nil && st.EVSEs[0].Reservation == nil
 	})
 	txID := st.EVSEs[0].Transaction.ID
 	s.waitPowerAtMost(20000)

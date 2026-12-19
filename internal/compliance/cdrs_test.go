@@ -255,6 +255,13 @@ func TestScenarioCDRWaitsForTheEMSP(t *testing.T) {
 		t.Fatalf("START_SESSION: %v %+v", err, resp)
 	}
 	m.WaitForSession(t, 15*time.Second, func(s emsp.SessionRecord) bool { return s.Status() == "ACTIVE" })
+	// The Session is PUT once cpms has processed StartTransaction, before the
+	// station has the StartTransaction.conf. Until it has, it does not know the
+	// transaction id and answers a RemoteStopTransaction with Rejected (OCPP 1.6
+	// section 5.11), so wait for it to report Charging.
+	r.waitStatus("the station to be charging", func(st socket.Status) bool {
+		return st.EVSEs[0].Status == "CHARGING" && st.EVSEs[0].Transaction != nil
+	})
 	if err := m.SetUnreachable(true); err != nil {
 		t.Fatal(err)
 	}
