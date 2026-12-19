@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -82,89 +80,8 @@ func (s *Sender) Module() ocpi.Module {
 	}
 }
 
-// page is a parsed GET List query.
-type page struct {
-	offset, limit    int
-	dateFrom, dateTo time.Time
-	// raw keeps the filters as the client wrote them, for the Link header.
-	rawFrom, rawTo string
-}
-
-func parsePage(q url.Values) (page, error) {
-	p := page{limit: MaxLimit}
-	if v := q.Get("offset"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 0 {
-			return p, fmt.Errorf("offset %q must be a whole number of 0 or more", v)
-		}
-		p.offset = n
-	}
-	if v := q.Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		// A limit of 0 would make a "next" link that never advances.
-		if err != nil || n < 1 {
-			return p, fmt.Errorf("limit %q must be a whole number of 1 or more", v)
-		}
-		p.limit = min(n, MaxLimit)
-	}
-	var err error
-	if p.rawFrom = q.Get("date_from"); p.rawFrom != "" {
-		if p.dateFrom, err = parseDateTime(p.rawFrom); err != nil {
-			return p, fmt.Errorf("date_from %q is not an OCPI DateTime", p.rawFrom)
-		}
-	}
-	if p.rawTo = q.Get("date_to"); p.rawTo != "" {
-		if p.dateTo, err = parseDateTime(p.rawTo); err != nil {
-			return p, fmt.Errorf("date_to %q is not an OCPI DateTime", p.rawTo)
-		}
-	}
-	return p, nil
-}
-
-// parseDateTime reads an OCPI DateTime. OCPI writes UTC with or without a
-// "Z" (no zone means UTC) and allows fractional seconds; an explicit offset
-// is not OCPI but is unambiguous, so it is accepted too.
-func parseDateTime(s string) (time.Time, error) {
-	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
-		return t, nil
-	}
-	return time.ParseInLocation("2006-01-02T15:04:05.999999999", s, time.UTC)
-}
-
-// matches applies date_from (inclusive) and date_to (exclusive) to the real
-// last_updated, not the whole second it is rendered with: a client polling
-// with date_from set to its previous request time (fraction included) must
-// still get a change made later in that same second. Echoing a rendered
-// last_updated back still works: as date_from it includes the object, as
-// date_to it excludes it.
-func (p page) matches(l Location) bool {
-	at := l.LastUpdated.Time()
-	if !p.dateFrom.IsZero() && at.Before(p.dateFrom) {
-		return false
-	}
-	if !p.dateTo.IsZero() && !at.Before(p.dateTo) {
-		return false
-	}
-	return true
-}
-
-// nextLink is the Link header for the page after this one, keeping the
-// client's filters as the spec asks.
-func (s *Sender) nextLink(p page, nextOffset int) string {
-	q := url.Values{}
-	q.Set("offset", strconv.Itoa(nextOffset))
-	q.Set("limit", strconv.Itoa(p.limit))
-	if p.rawFrom != "" {
-		q.Set("date_from", p.rawFrom)
-	}
-	if p.rawTo != "" {
-		q.Set("date_to", p.rawTo)
-	}
-	return fmt.Sprintf("<%s?%s>; rel=\"next\"", s.url, q.Encode())
-}
-
 func (s *Sender) serveList(w http.ResponseWriter, r *http.Request) {
-	p, err := parsePage(r.URL.Query())
+	p, err := ocpi.ParsePageQuery(r.URL.Query(), MaxLimit)
 	if err != nil {
 		ocpi.WriteStatus(w, ocpi.StatusInvalidParameters, err.Error(), nil)
 		return
@@ -172,26 +89,11 @@ func (s *Sender) serveList(w http.ResponseWriter, r *http.Request) {
 
 	var matched []Location
 	for _, l := range s.all() {
-		if p.matches(l) {
+		if p.Contains(l.LastUpdated.Time()) {
 			matched = append(matched, l)
 		}
 	}
-	total := len(matched)
-	start := min(p.offset, total)
-	end := total
-	if p.limit < total-start {
-		end = start + p.limit
-	}
-	// A copy, never nil: an empty page is "data": [], not a missing field.
-	out := append([]Location{}, matched[start:end]...)
-
-	h := w.Header()
-	h.Set("X-Total-Count", strconv.Itoa(total))
-	h.Set("X-Limit", strconv.Itoa(p.limit))
-	if end < total {
-		h.Set("Link", s.nextLink(p, end))
-	}
-	ocpi.WriteOK(w, out)
+	ocpi.WritePage(w, s.url, p, matched)
 }
 
 // find resolves the path segments that are present, answering 404 with 2003
