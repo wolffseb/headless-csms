@@ -10,7 +10,7 @@ LDFLAGS := -s -w \
 	-X $(PKG)/internal/buildinfo.Commit=$(COMMIT) \
 	-X $(PKG)/internal/buildinfo.Date=$(DATE)
 
-.PHONY: all build test race cover vet lint fmt check-fmt tidy clean ci
+.PHONY: all build test race compliance cover vet lint fmt check-fmt tidy clean ci
 
 all: build
 
@@ -25,6 +25,12 @@ test:
 ## race: run the test suite under the race detector
 race:
 	go test -race ./...
+
+## compliance: the OCPI compliance suite: cpms run, the charger simulator and a
+## strict mock eMSP together; fails on any OCPI violation the mock records.
+## go test ./... (and so make test, race and ci) runs it too.
+compliance:
+	go test -race -count=1 ./internal/compliance/... ./internal/ocpitest/...
 
 ## cover: run tests and open a coverage summary
 cover:
