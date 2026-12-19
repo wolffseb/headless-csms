@@ -88,10 +88,10 @@ type Registrar struct {
 	// atomic for the senders (see Begin). It is only held for a state read or
 	// write and a context cancel. Taken after mu, never before.
 	gate sync.Mutex
-	// scope is cancelled when the registration ends; nil until a sender
-	// needs it. Guarded by gate.
-	scope       context.Context
-	scopeCancel context.CancelFunc
+	// calls are the cancel funcs of the calls opened with Begin that have not
+	// finished, cancelled synchronously when the registration ends. Guarded by
+	// gate.
+	calls map[*struct{}]context.CancelFunc
 	// versionsURL is ours. Mount sets it before the server starts, and it is
 	// only read after.
 	versionsURL string
@@ -263,15 +263,20 @@ func (r *Registrar) Begin(ctx context.Context, registration time.Time) (context.
 		r.gate.Unlock()
 		return ctx, func() {}, false
 	}
-	if r.scope == nil {
-		r.scope, r.scopeCancel = context.WithCancel(context.Background())
+	rctx, cancel := context.WithCancel(ctx)
+	key := new(struct{})
+	if r.calls == nil {
+		r.calls = map[*struct{}]context.CancelFunc{}
 	}
-	scope := r.scope
+	r.calls[key] = cancel
 	r.gate.Unlock()
 
-	rctx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(scope, cancel)
-	return rctx, func() { stop(); cancel() }, true
+	return rctx, func() {
+		r.gate.Lock()
+		delete(r.calls, key)
+		r.gate.Unlock()
+		cancel()
+	}, true
 }
 
 // clearRegistration ends the registration: the calls that belong to it are
@@ -279,9 +284,9 @@ func (r *Registrar) Begin(ctx context.Context, registration time.Time) (context.
 func (r *Registrar) clearRegistration() error {
 	r.gate.Lock()
 	defer r.gate.Unlock()
-	if r.scopeCancel != nil {
-		r.scopeCancel()
-		r.scope, r.scopeCancel = nil, nil
+	for key, cancel := range r.calls {
+		cancel()
+		delete(r.calls, key)
 	}
 	return r.opts.Store.Update(func(st *state.State) error {
 		st.OCPI = nil
