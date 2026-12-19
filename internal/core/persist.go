@@ -8,8 +8,8 @@ import (
 )
 
 // persist writes the parts of the domain state that must survive a restart:
-// active reservations, active transactions, the charging profile records and
-// the id counters. Everything
+// active reservations, active transactions, the OCPI sessions, the charging
+// profile records and the id counters. Everything
 // else in the store (the OCPI registration) is left as it is.
 //
 // It writes the whole of those parts each time rather than patching them.
@@ -28,6 +28,7 @@ func (s *Service) persist() error {
 	reservations, transactions := s.persistableLocked()
 	nextReservation, nextTransaction, nextRemoteStart := s.nextReservationID, s.nextTransactionID, s.nextRemoteStartID
 	nextProfile := s.nextChargingProfileID
+	sessions := s.persistableSessionsLocked()
 	profiles := make([]state.ChargingProfile, 0, len(s.profiles))
 	for _, p := range s.profiles {
 		profiles = append(profiles, profileToState(p))
@@ -43,6 +44,7 @@ func (s *Service) persist() error {
 		st.Transactions = transactions
 		st.NextChargingProfileID = nextProfile
 		st.ChargingProfiles = profiles
+		st.Sessions = sessions
 		return nil
 	})
 }
@@ -73,6 +75,7 @@ func (s *Service) persistableLocked() ([]state.Reservation, []state.Transaction)
 			ChargePointID: r.ChargePointID, EVSEUID: r.EVSEUID, IDTag: r.IDTag,
 			ExpiresAt: r.ExpiresAt, CreatedAt: r.CreatedAt,
 			Source: r.Source, ResponseURL: r.ResponseURL, ResponseRegistration: r.ResponseRegistration,
+			Token: cdrTokenToState(r.Token), AuthorizationReference: r.AuthorizationReference,
 		})
 	}
 	sort.Slice(reservations, func(i, j int) bool { return reservations[i].ID < reservations[j].ID })
@@ -135,20 +138,27 @@ func (s *Service) loadLocked(st state.State) (dropped bool) {
 	s.nextRemoteStartID = max(st.NextRemoteStartID, 1)
 	s.nextChargingProfileID = max(st.NextChargingProfileID, 1)
 
+	restored := make(map[string]restoredTx)
 	for _, t := range st.Transactions {
 		cp := s.ensure(t.ChargePointID)
 		cp.addEVSE(t.EVSEUID, t.ConnectorID, s.now())
 		s.txSeq++
-		cp.transactions[t.ID] = &Transaction{
+		tx := &Transaction{
 			ID: t.ID, EVSEUID: t.EVSEUID, ConnectorID: t.ConnectorID,
 			IDTag: t.IDTag, MeterStart: t.MeterStart, StartedAt: t.StartedAt,
 			ReservationID: t.ReservationID,
 			seq:           s.txSeq,
 		}
+		cp.transactions[t.ID] = tx
+		restored[sessionKey(t.ChargePointID, t.ID)] = restoredTx{cpID: t.ChargePointID, tx: tx}
 		// Same guard for 1.6 ids, which are ours and numeric.
 		if n, err := strconv.Atoi(t.ID); err == nil {
 			s.nextTransactionID = max(s.nextTransactionID, n+1)
 		}
+	}
+
+	if s.loadSessionsLocked(st, restored) {
+		dropped = true
 	}
 
 	now := s.now()
@@ -171,6 +181,7 @@ func (s *Service) loadLocked(st state.State) (dropped bool) {
 			ChargePointID: r.ChargePointID, EVSEUID: r.EVSEUID, ConnectorID: connectorID,
 			IDTag: r.IDTag, ExpiresAt: r.ExpiresAt, CreatedAt: r.CreatedAt,
 			Source: r.Source, ResponseURL: r.ResponseURL, ResponseRegistration: r.ResponseRegistration,
+			Token: cdrTokenFromState(r.Token), AuthorizationReference: r.AuthorizationReference,
 			Status: ReservationActive,
 		}}
 		s.reservations[r.ID] = res
@@ -197,4 +208,111 @@ func (s *Service) loadLocked(st state.State) (dropped bool) {
 		s.profiles = append(s.profiles, profileFromState(sp))
 	}
 	return dropped
+}
+
+func cdrTokenToState(t *CdrToken) *state.CdrToken {
+	if t == nil {
+		return nil
+	}
+	return &state.CdrToken{CountryCode: t.CountryCode, PartyID: t.PartyID, UID: t.UID, Type: t.Type, ContractID: t.ContractID}
+}
+
+func cdrTokenFromState(t *state.CdrToken) *CdrToken {
+	if t == nil {
+		return nil
+	}
+	return &CdrToken{CountryCode: t.CountryCode, PartyID: t.PartyID, UID: t.UID, Type: t.Type, ContractID: t.ContractID}
+}
+
+// persistableSessionsLocked converts the sessions to the store's DTOs, oldest
+// first by when they began.
+func (s *Service) persistableSessionsLocked() []state.Session {
+	all := make([]*Session, 0, len(s.sessions))
+	for _, se := range s.sessions {
+		all = append(all, se)
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].seq < all[j].seq })
+
+	out := make([]state.Session, 0, len(all))
+	for _, se := range all {
+		d := state.Session{
+			ID: se.ID, ChargePointID: se.ChargePointID, TransactionID: se.TransactionID,
+			EVSEUID: se.EVSEUID, ConnectorID: se.ConnectorID,
+			LocationID: se.LocationID, OCPIConnectorID: se.OCPIConnectorID, Currency: se.Currency,
+			Token: cdrTokenToState(se.Token), AuthMethod: string(se.AuthMethod),
+			AuthorizationReference: se.AuthorizationReference,
+			StartedAt:              se.StartedAt, EndedAt: se.EndedAt, MeterStartWh: se.MeterStartWh, EnergyWh: se.EnergyWh,
+			Status: string(se.Status), LastUpdated: se.LastUpdated,
+			BoundaryAt: se.boundaryAt, BoundaryWh: se.boundaryWh,
+			Periods: make([]state.SessionPeriod, len(se.Periods)),
+		}
+		for i, p := range se.Periods {
+			dims := make([]state.SessionDimension, len(p.Dimensions))
+			for j, dim := range p.Dimensions {
+				dims[j] = state.SessionDimension{Type: dim.Type, Volume: dim.Volume}
+			}
+			d.Periods[i] = state.SessionPeriod{Start: p.Start, Dimensions: dims}
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// loadSessionsLocked restores the sessions of an earlier run, and makes them
+// agree with the transactions that were restored.
+//
+// A transaction that is active but has no session (a file written before
+// sessions existed, or by hand) gets one now, with no eMSP token: it started
+// before cpms kept one. A session that is active but whose transaction is not
+// is completed at its last change: its StopTransaction can no longer be
+// matched, so what it reported is all there is.
+func (s *Service) loadSessionsLocked(st state.State, activeTx map[string]restoredTx) (changed bool) {
+	for _, d := range st.Sessions {
+		se := &Session{
+			ID: d.ID, ChargePointID: d.ChargePointID, TransactionID: d.TransactionID,
+			EVSEUID: d.EVSEUID, ConnectorID: d.ConnectorID,
+			LocationID: d.LocationID, OCPIConnectorID: d.OCPIConnectorID, Currency: d.Currency,
+			Token: cdrTokenFromState(d.Token), AuthMethod: AuthMethod(d.AuthMethod),
+			AuthorizationReference: d.AuthorizationReference,
+			StartedAt:              d.StartedAt, EndedAt: d.EndedAt, MeterStartWh: d.MeterStartWh, EnergyWh: d.EnergyWh,
+			Status: SessionStatus(d.Status), LastUpdated: d.LastUpdated,
+			boundaryAt: d.BoundaryAt, boundaryWh: d.BoundaryWh,
+		}
+		for _, p := range d.Periods {
+			dims := make([]Dimension, len(p.Dimensions))
+			for j, dim := range p.Dimensions {
+				dims[j] = Dimension{Type: dim.Type, Volume: dim.Volume}
+			}
+			se.Periods = append(se.Periods, SessionPeriod{Start: p.Start, Dimensions: dims})
+		}
+		s.sessionSeq++
+		se.seq = s.sessionSeq
+		s.sessions[se.ID] = se
+		s.sessionByTx[sessionKey(se.ChargePointID, se.TransactionID)] = se.ID
+	}
+	for _, se := range s.sessions {
+		if _, running := activeTx[sessionKey(se.ChargePointID, se.TransactionID)]; se.Active() && !running {
+			s.log.Warn("completing a session whose transaction is not active any more",
+				"session_id", se.ID, "transaction_id", se.TransactionID)
+			se.Status, se.EndedAt = SessionCompleted, se.LastUpdated
+			se.LastUpdated = s.nextUpdatedLocked(se.LastUpdated)
+			changed = true
+		}
+	}
+	for key, r := range activeTx {
+		if _, has := s.sessionByTx[key]; has {
+			continue
+		}
+		s.startSessionLocked(s.cps[r.cpID], r.tx, nil)
+		changed = true
+	}
+	before := len(s.sessions)
+	s.pruneSessionsLocked()
+	return changed || len(s.sessions) != before
+}
+
+// restoredTx is an active transaction loaded from the state file.
+type restoredTx struct {
+	cpID string
+	tx   *Transaction
 }

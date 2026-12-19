@@ -8,7 +8,28 @@ const (
 	requestIDKey ctxKey = iota
 	correlationIDKey
 	tokenKey
+	routingKey
 )
+
+// Routing is the four OCPI message routing headers of a request
+// (transport_and_format.asciidoc, "Message Routing Headers"): who it is from
+// and who it is to. An empty field leaves its header out.
+type Routing struct {
+	FromCountryCode, FromPartyID string
+	ToCountryCode, ToPartyID     string
+}
+
+// WithRouting returns ctx carrying the routing headers the OCPI client sends
+// with a call to a functional module.
+func WithRouting(ctx context.Context, r Routing) context.Context {
+	return context.WithValue(ctx, routingKey, r)
+}
+
+// RoutingFrom is the routing headers ctx carries, if any.
+func RoutingFrom(ctx context.Context) (Routing, bool) {
+	r, ok := ctx.Value(routingKey).(Routing)
+	return r, ok
+}
 
 // WithRequestID returns ctx carrying an X-Request-ID.
 func WithRequestID(ctx context.Context, id string) context.Context {

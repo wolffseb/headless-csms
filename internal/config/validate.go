@@ -21,6 +21,8 @@ var (
 	countryCodeRe = regexp.MustCompile(`^[A-Z]{2}$`)
 	// partyIDRe is the OCPI 3-letter party id.
 	partyIDRe = regexp.MustCompile(`^[A-Z]{3}$`)
+	// currencyRe is the shape of an ISO 4217 code (string(3) in OCPI).
+	currencyRe = regexp.MustCompile(`^[A-Z]{3}$`)
 	// alpha3Re is the ISO 3166-1 alpha-3 code used by OCPI Location.country.
 	alpha3Re = regexp.MustCompile(`^[A-Z]{3}$`)
 	// latitudeRe and longitudeRe are OCPI's own Coordinates patterns: decimal
@@ -257,6 +259,11 @@ func (c *Config) validateOCPI(v *validator) {
 			// non-printable ones through, and we send this URL as it is.
 			v.printable("ocpi.public_base_url", o.PublicBaseURL)
 		}
+	}
+
+	// Applied by default, so empty here means a hand-built Config.
+	if o.Currency != "" && !currencyRe.MatchString(o.Currency) {
+		v.add("ocpi.currency", "%q must be an ISO 4217 code: three uppercase letters, e.g. \"EUR\"", o.Currency)
 	}
 
 	validateToken(v, "ocpi.token_a", o.TokenA)

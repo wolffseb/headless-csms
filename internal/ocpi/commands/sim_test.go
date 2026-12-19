@@ -283,3 +283,125 @@ func TestCancelReservationWhileTheReserveNowIsStillPending(t *testing.T) {
 		t.Errorf("the partner got %d CommandResults, want 2 (the reserve and the cancel)", n)
 	}
 }
+
+// fullToken is the token of a command as OCPI defines it (mod_tokens.asciidoc,
+// Token): the session that follows names it as its cdr_token.
+func fullToken() map[string]any {
+	return map[string]any{
+		"country_code": "NL", "party_id": "ABC", "uid": tag, "type": "RFID", "contract_id": "NL-ABC-C00012345-X",
+		"issuer": "Example eMSP", "valid": true, "whitelist": "ALWAYS", "last_updated": "2030-01-01T00:00:00Z",
+	}
+}
+
+// mod_commands.asciidoc, StartSession: "authorization_reference ... Reference
+// to the authorization given by the eMSP, when given, this reference will be
+// provided in the relevant Session and/or CDR."
+//
+// The session the simulator's StartTransaction opens for the START_SESSION's
+// tag on its EVSE carries the command's token as cdr_token, AuthMethod COMMAND
+// ("Command like StartSession or ReserveNow used to start the Session"), and
+// the authorization_reference.
+func TestStartSessionHandsItsTokenAndReferenceToTheSession(t *testing.T) {
+	t.Parallel()
+	s := newSimStage(t, simulator.ScenarioNormal, "04A1B2C3D4")
+
+	body := s.startBody("s1", map[string]any{"token": fullToken(), "authorization_reference": "ref-START-1"})
+	if got := s.post("START_SESSION", body); got.result != "ACCEPTED" {
+		t.Fatalf("answer = %+v", got)
+	}
+	eventually(t, "the session of the START_SESSION", func() bool { return len(s.core.ActiveTransactions("EVSE-A1")) == 1 })
+	id := s.core.ActiveTransactions("EVSE-A1")[0].ID
+
+	se, ok := s.core.Session(id)
+	if !ok {
+		t.Fatalf("no session %q", id)
+	}
+	want := core.CdrToken{CountryCode: "NL", PartyID: "ABC", UID: tag, Type: "RFID", ContractID: "NL-ABC-C00012345-X"}
+	if se.Token == nil || *se.Token != want || se.AuthorizationReference != "ref-START-1" ||
+		se.AuthMethod != core.AuthCommand || se.EVSEUID != "EVSE-A1" || se.Status != core.SessionActive || !se.Shareable() {
+		t.Errorf("session = %+v (token %+v), want token %+v, ref-START-1, COMMAND on EVSE-A1", se, se.Token, want)
+	}
+}
+
+// A START_SESSION that carries no authorization_reference gives the session
+// none (the field is optional), and a session the driver starts at the
+// charger with the same tag afterwards does not get the command's token: the
+// grant is used once.
+func TestStartSessionWithoutAReferenceAndTheGrantIsUsedOnce(t *testing.T) {
+	t.Parallel()
+	s := newSimStage(t, simulator.ScenarioNormal, "04A1B2C3D4")
+
+	if got := s.post("START_SESSION", s.startBody("s1", map[string]any{"token": fullToken()})); got.result != "ACCEPTED" {
+		t.Fatalf("answer = %+v", got)
+	}
+	eventually(t, "the session", func() bool { return len(s.core.ActiveTransactions("EVSE-A1")) == 1 })
+	first := s.core.ActiveTransactions("EVSE-A1")[0].ID
+	if se, _ := s.core.Session(first); se.Token == nil || se.AuthorizationReference != "" {
+		t.Errorf("session = %+v, want the token and no reference", se)
+	}
+
+	if err := s.sim.StopTransaction(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the session to end", func() bool { return len(s.core.ActiveTransactions("EVSE-A1")) == 0 })
+	if err := s.sim.StartTransaction(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the second session", func() bool { return len(s.core.ActiveTransactions("EVSE-A1")) == 1 })
+	second := s.core.ActiveTransactions("EVSE-A1")[0].ID
+	if se, _ := s.core.Session(second); se.Token != nil || se.AuthorizationReference != "" {
+		t.Errorf("a later session took the command's grant: %+v", se)
+	}
+}
+
+// RESERVE_NOW's token and authorization_reference are kept with the
+// reservation, and the session that redeems it at the station carries them.
+func TestReserveNowHandsItsTokenAndReferenceToTheRedeemingSession(t *testing.T) {
+	t.Parallel()
+	s := newSimStage(t, simulator.ScenarioNormal, tag)
+
+	body := s.reserveBody("r1", map[string]any{"token": fullToken(), "authorization_reference": "ref-RESERVE-1"})
+	if got := s.post("RESERVE_NOW", body); got.result != "ACCEPTED" {
+		t.Fatalf("answer = %+v", got)
+	}
+	if res, _ := s.result("r1"); res != "ACCEPTED" {
+		t.Fatalf("result = %s", res)
+	}
+	if err := s.sim.StartTransaction(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "a transaction on EVSE-A1", func() bool { return len(s.core.ActiveTransactions("EVSE-A1")) == 1 })
+	se, ok := s.core.Session(s.core.ActiveTransactions("EVSE-A1")[0].ID)
+	if !ok || se.Token == nil || se.Token.ContractID != "NL-ABC-C00012345-X" || se.AuthorizationReference != "ref-RESERVE-1" ||
+		se.AuthMethod != core.AuthCommand {
+		t.Errorf("session = %+v (token %+v), want the reservation's token, ref-RESERVE-1 and COMMAND", se, se.Token)
+	}
+}
+
+// STOP_SESSION's session_id is the Session.id cpms reports: with an OCPP 1.6
+// station that is the transaction id, and a session that has completed is
+// unknown to it.
+func TestStopSessionTakesTheOCPISessionID(t *testing.T) {
+	t.Parallel()
+	s := newSimStage(t, simulator.ScenarioNormal, "04A1B2C3D4")
+	if err := s.sim.StartTransaction(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "a transaction", func() bool { return len(s.core.ActiveTransactions("EVSE-A1")) == 1 })
+	sessions := s.core.Sessions()
+	if len(sessions) != 1 {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+
+	body := map[string]any{"response_url": s.emsp.url("p1"), "session_id": sessions[0].ID}
+	if got := s.post("STOP_SESSION", body); got.result != "ACCEPTED" {
+		t.Fatalf("answer = %+v", got)
+	}
+	eventually(t, "the session to complete", func() bool {
+		se, _ := s.core.Session(sessions[0].ID)
+		return se.Status == core.SessionCompleted
+	})
+	if got := s.post("STOP_SESSION", body); got.result != "UNKNOWN_SESSION" {
+		t.Errorf("STOP_SESSION of a completed session: %+v, want UNKNOWN_SESSION", got)
+	}
+}

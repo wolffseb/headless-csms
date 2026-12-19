@@ -249,7 +249,8 @@ func TestTransactionLifecycle(t *testing.T) {
 
 	got := kinds(collect(t, ch))
 	want := []core.EventKind{
-		core.EventTransactionStarted, core.EventTransactionStarted, core.EventTransactionStopped,
+		core.EventTransactionStarted, core.EventSessionUpdated, core.EventTransactionStarted, core.EventSessionUpdated,
+		core.EventTransactionStopped, core.EventSessionUpdated,
 	}
 	if len(got) != len(want) {
 		t.Fatalf("events = %v, want %v", got, want)

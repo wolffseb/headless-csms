@@ -100,9 +100,13 @@ func (s *Service) StartTransaction(cpID string, t TransactionStart) Transaction 
 			"charge_point", cpID, "evse", uid, "transaction_id", old.ID, "superseded_by", t.ID)
 		// No meter reading closes it, so it claims no energy.
 		stopped = append(stopped, s.endTransactionLocked(cp, old, old.MeterStart, ReasonSuperseded, t.At, false)...)
+		// Its session ends with what its meter readings showed: nothing
+		// closed the transaction, so that is a lower bound.
+		stopped = append(stopped, s.completeSessionLocked(cpID, old, -1, t.At)...)
 	}
 
 	var events []Event
+	var redeemed *Reservation
 	s.txSeq++
 	tx := &Transaction{
 		ID: t.ID, EVSEUID: uid, ConnectorID: t.ConnectorID,
@@ -113,6 +117,8 @@ func (s *Service) StartTransaction(cpID string, t TransactionStart) Transaction 
 
 	if r := s.redeemedLocked(cpID, uid, t); r != nil {
 		tx.ReservationID = r.ID
+		res := r.Reservation
+		redeemed = &res
 		events = append(events, s.endLocked(r, ReservationConsumed))
 	} else if r := s.reservationOnEVSELocked(cpID, uid); r != nil {
 		s.log.Warn("a session started on a reserved EVSE with a tag other than the reserved one; the station has dropped or consumed the reservation, dropping it",
@@ -123,6 +129,7 @@ func (s *Service) StartTransaction(cpID string, t TransactionStart) Transaction 
 	cp.transactions[t.ID] = tx
 	cp.lastSeen = s.now()
 	out := *tx
+	_, sessionEvents := s.startSessionLocked(cp, tx, redeemed)
 	s.mu.Unlock()
 
 	if err := s.persist(); err != nil {
@@ -136,6 +143,7 @@ func (s *Service) StartTransaction(cpID string, t TransactionStart) Transaction 
 		EVSEUID: uid, TransactionID: t.ID, IDTag: t.IDTag,
 	})
 	s.publishAll(events)
+	s.publishAll(sessionEvents)
 	return out
 }
 
@@ -188,6 +196,7 @@ func (s *Service) StopTransaction(cpID, txID string, meterStop int, reason strin
 	}
 	cp.lastSeen = s.now()
 	events := s.endTransactionLocked(cp, tx, meterStop, reason, at, true)
+	events = append(events, s.completeSessionLocked(cpID, tx, meterStop, at)...)
 	out := *tx
 	s.mu.Unlock()
 

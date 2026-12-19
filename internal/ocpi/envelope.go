@@ -69,6 +69,14 @@ func FormatDateTime(t time.Time) string {
 	return t.UTC().Format("2006-01-02T15:04:05Z")
 }
 
+// FormatDateTimeMillis is FormatDateTime with milliseconds ("…:09.123Z", 24
+// characters, within DateTime's string(25)). Objects whose last_updated must
+// move on every change, such as sessions, need it: two changes in one second
+// would otherwise carry the same value.
+func FormatDateTimeMillis(t time.Time) string {
+	return t.UTC().Format("2006-01-02T15:04:05.000Z")
+}
+
 // WriteOK answers HTTP 200 with data in a success envelope.
 func WriteOK(w http.ResponseWriter, data any) {
 	writeEnvelope(w, http.StatusOK, Response{
