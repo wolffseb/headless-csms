@@ -35,6 +35,11 @@ type ptyRun struct {
 	emu    *vt.SafeEmulator // the screen those sequences make
 	stderr *syncBuffer
 	exited chan error
+	// drained is closed when copyOut has read the pty to its end. The
+	// process exiting is not that: what it wrote last (the "shutting down"
+	// after the screen is released) can still be in the pty when Wait
+	// returns, and on a busy machine copyOut gets to it later.
+	drained chan struct{}
 }
 
 func startPTY(t *testing.T, bin string, args ...string) *ptyRun {
@@ -43,7 +48,7 @@ func startPTY(t *testing.T, bin string, args ...string) *ptyRun {
 		t.Skip("needs a pseudo-terminal")
 	}
 
-	r := &ptyRun{t: t, out: &syncBuffer{}, emu: vt.NewSafeEmulator(100, 30), stderr: &syncBuffer{}, exited: make(chan error, 1)}
+	r := &ptyRun{t: t, out: &syncBuffer{}, emu: vt.NewSafeEmulator(100, 30), stderr: &syncBuffer{}, exited: make(chan error, 1), drained: make(chan struct{})}
 	r.cmd = exec.Command(bin, args...)
 	r.cmd.Env = append(os.Environ(), "TERM=xterm-256color")
 	// pty.Start would give stderr the terminal too; the point is to see that
@@ -77,6 +82,7 @@ func startPTY(t *testing.T, bin string, args ...string) *ptyRun {
 // Bubble Tea redraws only the cells that changed, so the text of a frame is
 // never contiguous in the raw bytes: tests read the screen.
 func (r *ptyRun) copyOut() {
+	defer close(r.drained)
 	buf := make([]byte, 4096)
 	for {
 		n, err := r.ptmx.Read(buf)
@@ -113,12 +119,20 @@ func (r *ptyRun) press(keys string) {
 	}
 }
 
-// waitExit waits for the process to end and returns its exit code.
+// waitExit waits for the process to end and for everything it drew to be
+// read, and returns its exit code.
 func (r *ptyRun) waitExit() int {
 	r.t.Helper()
 	select {
 	case err := <-r.exited:
 		r.exited <- err // for the cleanup
+		// The terminal side was the process's alone (pty.Start closes the
+		// parent's copy), so once it has exited the pty reads to its end.
+		select {
+		case <-r.drained:
+		case <-time.After(5 * time.Second):
+			r.t.Fatalf("the pty was not read to its end after cpms run exited; it drew:\n%s", r.out.String())
+		}
 		if err == nil {
 			return 0
 		}
