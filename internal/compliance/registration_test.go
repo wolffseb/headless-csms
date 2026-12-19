@@ -50,7 +50,7 @@ func TestScenarioRegistration(t *testing.T) {
 		}
 	}
 	slices.Sort(got)
-	if want := []string{"commands RECEIVER", "credentials SENDER", "locations SENDER"}; !slices.Equal(got, want) {
+	if want := []string{"commands RECEIVER", "credentials SENDER", "locations SENDER", "tokens RECEIVER"}; !slices.Equal(got, want) {
 		t.Errorf("version details list %v, want %v", got, want)
 	}
 	// "When a server receives a request with a valid CREDENTIALS_TOKEN_A, on
