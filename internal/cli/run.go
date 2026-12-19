@@ -196,6 +196,17 @@ func run(cmd *cobra.Command, cfg *config.Config, statePath, socketPath string, l
 		_ = server.Shutdown(shutdownCtx)
 		return err
 	}
+	// Real-time authorization: a card nobody here vouches for is asked about at
+	// the partner's Tokens interface, while the station waits.
+	authorizer, err := ocpitokens.NewAuthorizer(ocpitokens.AuthorizerOptions{Config: cfg, Registration: registrar, Log: logger})
+	if err != nil {
+		commands.Close()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+		defer cancel()
+		_ = server.Shutdown(shutdownCtx)
+		return err
+	}
+	svc.SetRealTimeAuthorizer(authorizer.Authorize)
 	ocpiServer, err := startOCPI(ocpiDeps{
 		Config: cfg, Core: svc, Log: logger, Credentials: registrar, Commands: cmdReceiver, Tokens: tokensReceiver,
 	})

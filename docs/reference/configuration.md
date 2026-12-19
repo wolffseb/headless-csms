@@ -67,6 +67,7 @@ an active reservation, and the token of a `START_SESSION` for 15 minutes. See
 | `token_c` | yes | | What the partner authenticates with once registered. |
 | `business_name` | | `location.name` | The name in our OCPI credentials. At most 100 characters. |
 | `currency` | | `EUR` | The ISO 4217 currency of the [sessions](../guides/ocpi-sessions.md) cpms reports (`Session.currency`): three uppercase letters. |
+| `authorize_timeout` | | `5s` | How long cpms waits for the partner to answer a [real-time authorization](../guides/ocpi-tokens.md#real-time-authorization) while the station waits for its answer. At most `20s`. |
 | `push.debounce` | | `500ms` | How long to wait after an EVSE's status changes, or a session changes, before [pushing it](../guides/ocpi-push.md). Changes inside the wait become one `PATCH`. |
 | `push.max_retries` | | `5` | Retries after the first attempt, with backoff, before the change is dropped. Applies to the session push too. |
 

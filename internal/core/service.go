@@ -55,6 +55,12 @@ type Transaction struct {
 	StoppedAt time.Time
 	MeterStop int
 	Reason    string
+	// Refused marks a start cpms answered with a status other than Accepted:
+	// the station was given an id for it (OCPP 1.6 has the CSMS assign one
+	// whatever the tag status), so that its StopTransaction can be put
+	// against it, but it never ran. It is closed from the start and has no
+	// session.
+	Refused bool
 
 	// seq orders transactions by when we learned of them. String ids do not
 	// sort numerically ("10" < "9"), and a station's own ids need not sort
@@ -218,6 +224,9 @@ type Service struct {
 	// resolver names the token of a tag nobody vouched for. In memory only.
 	grants   []*grant
 	resolver TokenResolver
+	// realTime asks the partner to authorize a card in real time (see
+	// authorize.go). In memory only.
+	realTime RealTimeAuthorizer
 
 	// The next id to hand out. Ids start at 1: OCPP 1.6 uses transaction id 0
 	// to mean "refused", and a zero reservation id reads as "none".

@@ -438,9 +438,10 @@ func TestDisconnectDuringReplayKeepsTheRest(t *testing.T) {
 // started offline, for a tag the CSMS does not know, is replayed. OCPP 1.6
 // has the CSMS answer StartTransaction with a transactionId whatever the
 // idTagInfo says, so that the station's StopTransaction can be put against
-// it. cpms answers transactionId 0 and records nothing, so the session is
-// lost, and every such session shares the id 0. It is skipped while that is
-// so; see the PR that added it.
+// it. cpms used to answer transactionId 0 and record nothing, so the session
+// was lost and every such session shared the id 0 (issue #44, gap 1). Now it
+// assigns a real id and records a closed, refused transaction, which the
+// replayed StopTransaction is matched with.
 func TestOfflineStartWithAnUnknownTag(t *testing.T) {
 	t.Parallel()
 
@@ -466,11 +467,14 @@ func TestOfflineStartWithAnUnknownTag(t *testing.T) {
 	waitFor(t, "the station to come back", func() bool { return r.core.IsOnline(testCP) && evsesAre(r, core.StatusAvailable) })
 
 	snap, _ := r.core.Snapshot().ChargePoint(testCP)
-	if len(snap.Transactions) == 0 {
-		t.Skip("known CSMS gap: a replayed StartTransaction for an unknown tag gets transactionId 0 and the offline session is not recorded")
+	if len(snap.Transactions) != 1 {
+		t.Fatalf("the CSMS recorded %d transactions for the replayed session, want 1: %+v", len(snap.Transactions), snap.Transactions)
 	}
-	if tx := snap.Transactions[0]; tx.ID == "0" || tx.Active() {
-		t.Errorf("offline session recorded as %+v, want its own id, closed", tx)
+	if tx := snap.Transactions[0]; tx.ID == "0" || tx.Active() || !tx.Refused {
+		t.Errorf("offline session recorded as %+v, want its own id, closed and refused", tx)
+	}
+	if got := r.core.Sessions(); len(got) != 0 {
+		t.Errorf("a refused offline session produced OCPI sessions: %+v", got)
 	}
 }
 

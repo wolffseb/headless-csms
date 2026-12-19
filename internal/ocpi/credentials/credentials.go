@@ -360,6 +360,14 @@ func EMSPRole(reg *state.OCPIRegistration) (state.PartyRole, bool) {
 	return state.PartyRole{}, false
 }
 
+// TokensEndpoint is the counterparty's Tokens SENDER interface, which a
+// real-time authorization is asked at (POST {url}/{token_uid}/authorize), if it
+// has one.
+func TokensEndpoint(reg *state.OCPIRegistration) (string, bool) {
+	ep, ok := findEndpoint(reg.Endpoints, "tokens", string(ocpi.RoleSender))
+	return ep.URL, ok
+}
+
 // findEndpoint looks up a module endpoint; an empty role matches any.
 func findEndpoint(eps []state.Endpoint, identifier, role string) (state.Endpoint, bool) {
 	for _, ep := range eps {

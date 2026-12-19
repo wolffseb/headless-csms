@@ -52,7 +52,7 @@ func NewHandler(cfg *config.Config, svc *core.Service, log *slog.Logger, opts ..
 func (h *Handler) Version() ocpp.Version { return ocpp.Version16 }
 
 // HandleCall dispatches one inbound message.
-func (h *Handler) HandleCall(_ context.Context, cpID, action string, payload json.RawMessage) (any, *ocpp.RPCError) {
+func (h *Handler) HandleCall(ctx context.Context, cpID, action string, payload json.RawMessage) (any, *ocpp.RPCError) {
 	switch action {
 	case ActionBootNotification:
 		return h.bootNotification(cpID, payload)
@@ -61,9 +61,9 @@ func (h *Handler) HandleCall(_ context.Context, cpID, action string, payload jso
 	case ActionStatusNotification:
 		return h.statusNotification(cpID, payload)
 	case ActionAuthorize:
-		return h.authorize(cpID, payload)
+		return h.authorize(ctx, cpID, payload)
 	case ActionStartTransaction:
-		return h.startTransaction(cpID, payload)
+		return h.startTransaction(ctx, cpID, payload)
 	case ActionStopTransaction:
 		return h.stopTransaction(cpID, payload)
 	case ActionMeterValues:
@@ -122,7 +122,7 @@ func (h *Handler) statusNotification(cpID string, payload json.RawMessage) (any,
 	return emptyConf{}, nil
 }
 
-func (h *Handler) authorize(cpID string, payload json.RawMessage) (any, *ocpp.RPCError) {
+func (h *Handler) authorize(ctx context.Context, cpID string, payload json.RawMessage) (any, *ocpp.RPCError) {
 	req, rpcErr := decode[AuthorizeReq](payload)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -132,7 +132,8 @@ func (h *Handler) authorize(cpID string, payload json.RawMessage) (any, *ocpp.RP
 	}
 
 	h.core.Seen(cpID)
-	ok, until := h.core.TagAuthorisation(req.IDTag)
+	// Connector 0: Authorize names none (OCPP 1.6 section 5.1).
+	ok, until := h.core.AuthorizeTag(ctx, cpID, 0, req.IDTag)
 	if !ok {
 		h.log.Warn("rejecting unknown id tag", "charge_point", cpID, "id_tag", req.IDTag)
 		return AuthorizeConf{IDTagInfo: IDTagInfo{Status: AuthInvalid}}, nil
@@ -140,7 +141,7 @@ func (h *Handler) authorize(cpID string, payload json.RawMessage) (any, *ocpp.RP
 	return AuthorizeConf{IDTagInfo: acceptedUntil(until)}, nil
 }
 
-func (h *Handler) startTransaction(cpID string, payload json.RawMessage) (any, *ocpp.RPCError) {
+func (h *Handler) startTransaction(ctx context.Context, cpID string, payload json.RawMessage) (any, *ocpp.RPCError) {
 	req, rpcErr := decode[StartTransactionReq](payload)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -149,21 +150,19 @@ func (h *Handler) startTransaction(cpID string, payload json.RawMessage) (any, *
 		return nil, rpcErr
 	}
 
-	// An unknown tag is refused with an Invalid idTagInfo rather than a
-	// CALLERROR: the message was perfectly well formed, the answer is just no.
-	ok, until := h.core.TagAuthorisation(req.IDTag)
-	if !ok {
-		h.core.Seen(cpID)
-		h.log.Warn("refusing transaction for unknown id tag", "charge_point", cpID, "id_tag", req.IDTag)
-		return StartTransactionConf{
-			TransactionID: 0,
-			IDTagInfo:     IDTagInfo{Status: AuthInvalid},
-		}, nil
-	}
+	// A tag nobody vouches for, and the partner does not allow, is refused
+	// with an Invalid idTagInfo rather than a CALLERROR: the message was
+	// perfectly well formed, the answer is just no.
+	ok, until := h.core.AuthorizeTag(ctx, cpID, req.ConnectorID, req.IDTag)
 
 	// 1.6 transaction ids are integers the central system chooses. Core keeps
 	// ids as strings, because 2.0.1's are strings the station chooses, so the
 	// integer only exists on the wire.
+	//
+	// OCPP 1.6 has the CSMS assign one whatever it says about the tag: the
+	// station's StopTransaction for a refused start (reason DeAuthorized, or
+	// one replayed after an outage) names it. So a refusal gets an id too,
+	// and is recorded as a transaction that never ran.
 	txID := h.core.NextTransactionID()
 	start := core.TransactionStart{
 		ID:          strconv.Itoa(txID),
@@ -171,6 +170,13 @@ func (h *Handler) startTransaction(cpID string, payload json.RawMessage) (any, *
 		IDTag:       req.IDTag,
 		MeterStart:  req.MeterStart,
 		At:          parseTime(req.Timestamp, h.now()),
+	}
+	if !ok {
+		h.core.Seen(cpID)
+		h.core.RefuseTransaction(cpID, start)
+		h.log.Warn("refusing transaction for unknown id tag", "charge_point", cpID, "id_tag", req.IDTag,
+			"transaction_id", txID)
+		return StartTransactionConf{TransactionID: txID, IDTagInfo: IDTagInfo{Status: AuthInvalid}}, nil
 	}
 	if req.ReservationID != nil {
 		start.ReservationID = *req.ReservationID
@@ -202,7 +208,12 @@ func (h *Handler) stopTransaction(cpID string, payload json.RawMessage) (any, *o
 	}
 
 	at := parseTime(req.Timestamp, h.now())
-	if _, ok := h.core.StopTransaction(cpID, strconv.Itoa(req.TransactionID), req.MeterStop, req.Reason, at); !ok {
+	tx, ok := h.core.StopTransaction(cpID, strconv.Itoa(req.TransactionID), req.MeterStop, req.Reason, at)
+	if ok && tx.Refused {
+		h.log.Info("the station ended a transaction cpms refused",
+			"charge_point", cpID, "transaction_id", req.TransactionID, "reason", req.Reason)
+	}
+	if !ok {
 		// The spec has no way to say "no such transaction" here, and refusing
 		// the message would make the charger retry forever. Log and accept.
 		h.log.Warn("stop for unknown transaction",

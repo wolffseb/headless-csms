@@ -64,6 +64,12 @@ ocpi:
   # The ISO 4217 currency of the sessions cpms reports to the partner
   # (Session.currency). Optional, default EUR.
   # currency: EUR
+  # How long cpms waits for the partner to answer a real-time authorization
+  # (POST tokens/{uid}/authorize) while a station waits for its Authorize or
+  # StartTransaction answer. An answer that has not come by then is Invalid.
+  # Keep it well under the station's own wait (30 s or more); at most 20s.
+  # Optional, default 5s.
+  # authorize_timeout: 5s
   push:
     # How long to wait after an EVSE's status changes before pushing it to the
     # partner. Changes inside the wait coalesce into one PATCH with the status

@@ -119,7 +119,11 @@ type OCPI struct {
 	// Currency is the ISO 4217 code of the currency of this CPO's sessions
 	// (Session.currency). Optional, default EUR.
 	Currency string `yaml:"currency"`
-	Push     Push   `yaml:"push"`
+	// AuthorizeTimeout bounds the real-time authorization request cpms makes
+	// to the partner while a station waits for its Authorize or
+	// StartTransaction answer. Optional, default 5s.
+	AuthorizeTimeout Duration `yaml:"authorize_timeout"`
+	Push             Push     `yaml:"push"`
 }
 
 // OCPIBusinessName is the name we register under: ocpi.business_name, else
@@ -223,7 +227,13 @@ const (
 	DefaultOCPPBind          = "0.0.0.0:9000"
 	DefaultOCPIBind          = "0.0.0.0:8080"
 	DefaultPushDebounce      = 500 * time.Millisecond
-	DefaultPushMaxRetries    = 5
+	// DefaultAuthorizeTimeout is ocpi.authorize_timeout when it is left out:
+	// long enough for an eMSP across the internet, far below the 30 s or more a
+	// station waits for an answer.
+	DefaultAuthorizeTimeout = 5 * time.Second
+	// MaxAuthorizeTimeout is the longest ocpi.authorize_timeout accepted.
+	MaxAuthorizeTimeout   = 20 * time.Second
+	DefaultPushMaxRetries = 5
 	// DefaultCurrency is ocpi.currency when it is left out.
 	DefaultCurrency = "EUR"
 )
@@ -317,6 +327,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Server.OCPIBind == "" {
 		c.Server.OCPIBind = DefaultOCPIBind
+	}
+	if c.OCPI.AuthorizeTimeout.unset() {
+		c.OCPI.AuthorizeTimeout.setDefault(DefaultAuthorizeTimeout)
 	}
 	if c.OCPI.Push.Debounce.unset() {
 		c.OCPI.Push.Debounce.setDefault(DefaultPushDebounce)
