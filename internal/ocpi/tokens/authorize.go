@@ -8,16 +8,15 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/wolffseb/cli-cpms/internal/config"
 	"github.com/wolffseb/cli-cpms/internal/core"
-	"github.com/wolffseb/cli-cpms/internal/ocpi"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/client"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/credentials"
 	"github.com/wolffseb/cli-cpms/internal/state"
 )
 
 // Registration is the part of the credentials module the authorizer reads, at
-// call time. *credentials.Registrar satisfies it.
+// call time. Client must be the routed one, which adds the routing headers of a
+// functional module (*credentials.Registrar's is). *credentials.Registrar satisfies it.
 type Registration interface {
 	Registration() *state.OCPIRegistration
 	Client() *client.Client
@@ -25,8 +24,6 @@ type Registration interface {
 
 // AuthorizerOptions configure an Authorizer.
 type AuthorizerOptions struct {
-	// Config gives our country code and party id, for the routing headers.
-	Config       *config.Config
 	Registration Registration
 	Log          *slog.Logger
 }
@@ -47,8 +44,8 @@ type Authorizer struct {
 
 // NewAuthorizer builds an Authorizer.
 func NewAuthorizer(opts AuthorizerOptions) (*Authorizer, error) {
-	if opts.Config == nil || opts.Registration == nil {
-		return nil, errors.New("tokens: Config and Registration are required")
+	if opts.Registration == nil {
+		return nil, errors.New("tokens: Registration is required")
 	}
 	a := &Authorizer{opts: opts, log: opts.Log}
 	if a.log == nil {
@@ -97,13 +94,6 @@ func (a *Authorizer) Authorize(ctx context.Context, req core.RealTimeRequest) (c
 	// {tokens_endpoint_url}{token_uid}/authorize[?type={type}]: the type is
 	// RFID, which is what a card reader reads.
 	target := strings.TrimRight(endpoint, "/") + "/" + url.PathEscape(req.IDTag) + "/authorize?type=" + core.TokenTypeRFID
-	cfg := a.opts.Config
-	route := ocpi.Routing{FromCountryCode: cfg.OCPI.CountryCode, FromPartyID: cfg.OCPI.PartyID}
-	if role, ok := credentials.EMSPRole(reg); ok {
-		route.ToCountryCode, route.ToPartyID = role.CountryCode, role.PartyID
-	}
-	ctx = ocpi.WithRouting(ctx, route)
-
 	body := locationReferences{LocationID: req.LocationID, EVSEUIDs: req.EVSEUIDs}
 	resp, err := a.opts.Registration.Client().Post(ctx, target, body)
 	if err != nil {

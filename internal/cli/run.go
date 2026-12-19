@@ -198,7 +198,7 @@ func run(cmd *cobra.Command, cfg *config.Config, statePath, socketPath string, l
 	}
 	// Real-time authorization: a card nobody here vouches for is asked about at
 	// the partner's Tokens interface, while the station waits.
-	authorizer, err := ocpitokens.NewAuthorizer(ocpitokens.AuthorizerOptions{Config: cfg, Registration: registrar, Log: logger})
+	authorizer, err := ocpitokens.NewAuthorizer(ocpitokens.AuthorizerOptions{Registration: registrar, Log: logger})
 	if err != nil {
 		commands.Close()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)

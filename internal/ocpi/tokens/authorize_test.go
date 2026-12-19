@@ -19,6 +19,7 @@ import (
 
 	"github.com/wolffseb/cli-cpms/internal/config"
 	"github.com/wolffseb/cli-cpms/internal/core"
+	"github.com/wolffseb/cli-cpms/internal/ocpi"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/client"
 	ocpitokens "github.com/wolffseb/cli-cpms/internal/ocpi/tokens"
 	"github.com/wolffseb/cli-cpms/internal/state"
@@ -90,25 +91,31 @@ type fakeRegistration struct {
 	c   *client.Client
 }
 
-func (f fakeRegistration) Registration() *state.OCPIRegistration { return f.reg }
-func (f fakeRegistration) Client() *client.Client                { return f.c }
+func (f *fakeRegistration) Registration() *state.OCPIRegistration { return f.reg }
+func (f *fakeRegistration) Client() *client.Client                { return f.c }
 
 const tokenB = "emsp-token-b-0001"
 
-func newAuthorizer(t *testing.T, tokensURL string) (*ocpitokens.Authorizer, fakeRegistration, *config.Config) {
+func newAuthorizer(t *testing.T, tokensURL string) (*ocpitokens.Authorizer, *fakeRegistration, *config.Config) {
 	t.Helper()
 	cfg, err := config.Load(filepath.Join("..", "..", "..", "config.example.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg := fakeRegistration{
-		reg: &state.OCPIRegistration{
-			Roles:     []state.PartyRole{{CountryCode: "NL", PartyID: "ABC", Role: "EMSP"}},
-			Endpoints: []state.Endpoint{{Identifier: "tokens", Role: "SENDER", URL: tokensURL}, {Identifier: "tokens", Role: "RECEIVER", URL: "https://wrong.example/tokens"}},
-		},
-		c: client.New(client.Options{Token: func() string { return tokenB }, Log: slog.New(slog.DiscardHandler)}),
+	reg := &fakeRegistration{}
+	reg.reg = &state.OCPIRegistration{
+		Roles:     []state.PartyRole{{CountryCode: "NL", PartyID: "ABC", Role: "EMSP"}},
+		Endpoints: []state.Endpoint{{Identifier: "tokens", Role: "SENDER", URL: tokensURL}, {Identifier: "tokens", Role: "RECEIVER", URL: "https://wrong.example/tokens"}},
 	}
-	a, err := ocpitokens.NewAuthorizer(ocpitokens.AuthorizerOptions{Config: cfg, Registration: reg, Log: slog.New(slog.DiscardHandler)})
+	reg.c = client.New(client.Options{Token: func() string { return tokenB }, Log: slog.New(slog.DiscardHandler)}).
+		Routed(func() (ocpi.Party, ocpi.Party) {
+			var to ocpi.Party
+			if r := reg.reg; r != nil && len(r.Roles) > 0 {
+				to = ocpi.Party{CountryCode: r.Roles[0].CountryCode, PartyID: r.Roles[0].PartyID}
+			}
+			return ocpi.Party{CountryCode: cfg.OCPI.CountryCode, PartyID: cfg.OCPI.PartyID}, to
+		})
+	a, err := ocpitokens.NewAuthorizer(ocpitokens.AuthorizerOptions{Registration: reg, Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}
