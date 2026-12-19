@@ -72,6 +72,6 @@ func NewRootCommand() *cobra.Command {
 	root.AddCommand(newStationCommands(opts)...)
 	root.AddCommand(newProbeCommand(opts))
 	root.AddCommand(newLimitCommand(opts), newProfileCommand(opts))
-	root.AddCommand(newOCPICommand(opts), newCDRCommand(opts))
+	root.AddCommand(newOCPICommand(opts), newCDRCommand(opts), newFaultCommand(opts))
 	return root
 }

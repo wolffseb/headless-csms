@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/wolffseb/cli-cpms/internal/ocpi"
+	"github.com/wolffseb/cli-cpms/internal/ocpi/fault"
 )
 
 // DefaultTimeout bounds a call whose context has no deadline of its own.
@@ -42,6 +43,9 @@ type Options struct {
 	Token func() string
 	// Log gets one debug line per call. It never sees a token.
 	Log *slog.Logger
+	// Faults is the fault switch: it can make the next message of a module
+	// go out broken or twice. Nil, or nothing armed, changes nothing.
+	Faults *fault.Switch
 }
 
 // Client calls one counterparty.
@@ -49,6 +53,8 @@ type Client struct {
 	http  *http.Client
 	token func() string
 	log   *slog.Logger
+	// faults decides whether a message of a module is sent faulty on purpose.
+	faults *fault.Switch
 	// route, when set, gives the routing headers of every call: the calls
 	// to a Functional Module carry them, those to a Configuration Module
 	// (versions, credentials) must not.
@@ -66,7 +72,7 @@ func New(opts Options) *Client {
 	if opts.Log == nil {
 		opts.Log = slog.Default()
 	}
-	return &Client{http: opts.HTTP, token: opts.Token, log: opts.Log}
+	return &Client{http: opts.HTTP, token: opts.Token, log: opts.Log, faults: opts.Faults}
 }
 
 // WithToken returns a Client that sends token instead of the configured one.
@@ -160,6 +166,11 @@ func (c *Client) Delete(ctx context.Context, url string) (*Response, error) {
 
 // Do sends one request. A nil body sends none; anything else is encoded as
 // JSON.
+//
+// A call marked with fault.WithModule may be sent faulty on purpose, when the
+// fault switch has that module armed: a broken copy of it goes out first, or it
+// goes out a second time right after. The caller gets the answer to the real,
+// first message only.
 func (c *Client) Do(ctx context.Context, method, url string, body any) (*Response, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
@@ -167,13 +178,69 @@ func (c *Client) Do(ctx context.Context, method, url string, body any) (*Respons
 		defer cancel()
 	}
 
-	var reader io.Reader
+	var raw []byte
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return nil, fmt.Errorf("ocpi: encoding %s body: %w", method, err)
 		}
-		reader = bytes.NewReader(b)
+		raw = b
+	}
+
+	var (
+		mode   fault.Mode
+		module fault.Module
+		faulty bool
+	)
+	if m, ok := fault.ModuleFrom(ctx); ok && raw != nil {
+		module = m
+		mode, faulty = c.faults.Take(m)
+	}
+	if faulty && mode == fault.Broken {
+		c.sendBroken(ctx, module, method, url, raw)
+	}
+	resp, err := c.send(ctx, method, url, raw)
+	if faulty && mode == fault.Duplicate && ctx.Err() == nil {
+		c.sendDuplicate(ctx, module, method, url, raw)
+	}
+	return resp, err
+}
+
+// sendBroken sends the corrupted copy of a message. Its answer is for the log:
+// whatever the partner says, the real message follows.
+func (c *Client) sendBroken(ctx context.Context, module fault.Module, method, url string, raw []byte) {
+	bad, what, err := fault.Corrupt(module, raw)
+	if err != nil {
+		c.log.Warn("the fault switch could not break a message, so it sends only the real one",
+			"module", string(module), "method", method, "url", url, "error", err)
+		return
+	}
+	_, sendErr := c.send(ctx, method, url, bad)
+	c.log.Warn("sent a BROKEN OCPI message on purpose (fault switch), the real message follows",
+		"module", string(module), "method", method, "url", url, "violation", what, "answer", describe(sendErr))
+}
+
+// sendDuplicate sends a message a second time, unchanged.
+func (c *Client) sendDuplicate(ctx context.Context, module fault.Module, method, url string, raw []byte) {
+	_, err := c.send(ctx, method, url, raw)
+	c.log.Warn("sent a DUPLICATE OCPI message on purpose (fault switch)",
+		"module", string(module), "method", method, "url", url, "answer", describe(err))
+}
+
+// describe is how an answer reads in the log.
+func describe(err error) string {
+	if err == nil {
+		return "accepted"
+	}
+	return err.Error()
+}
+
+// send makes one HTTP request with a fresh X-Request-ID. raw is the JSON body;
+// nil sends none.
+func (c *Client) send(ctx context.Context, method, url string, raw []byte) (*Response, error) {
+	var reader io.Reader
+	if raw != nil {
+		reader = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, url, reader)
 	if err != nil {
@@ -189,7 +256,7 @@ func (c *Client) Do(ctx context.Context, method, url string, body any) (*Respons
 	req.Header.Set("X-Request-ID", requestID)
 	req.Header.Set("X-Correlation-ID", correlationID)
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
+	if raw != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if c.route != nil {
@@ -218,14 +285,14 @@ func (c *Client) Do(ctx context.Context, method, url string, body any) (*Respons
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("ocpi: %s %s: reading response: %w", method, url, err)
 	}
 	c.log.Debug("ocpi call", "method", method, "url", url, "status", resp.StatusCode,
 		"duration", time.Since(start), "request_id", requestID, "correlation_id", correlationID)
 
-	return decode(resp.StatusCode, resp.Header, raw)
+	return decode(resp.StatusCode, resp.Header, body)
 }
 
 // decode turns an answer into a Response, or an *Error for anything that is
