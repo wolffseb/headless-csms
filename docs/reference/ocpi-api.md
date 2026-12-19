@@ -45,7 +45,7 @@ Authorization: Token <base64 of the token>
 ```
 
 ```sh
-TOKEN_C=change-me-token-c   # ocpi.token_c from config.yaml
+TOKEN_C=...   # the token in cpms's answer to the credentials POST or PUT
 auth="Authorization: Token $(printf '%s' "$TOKEN_C" | base64 | tr -d '\n')"
 curl -s -H "$auth" http://127.0.0.1:8080/ocpi/2.3.0/locations
 ```
