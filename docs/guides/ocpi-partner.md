@@ -107,6 +107,12 @@ not be told: that is a `warning:` on stderr. If the partner is registering at th
 the command waits up to `charger.call_timeout`, then exits 9 without changing anything.
 If the registration it waited for succeeds, that brand-new registration is the one cleared.
 
+After either unregistration cpms makes no new request to the former partner (status
+`PATCH`es, sessions, CDRs, command results, real-time authorizations): "Both parties must end any
+automated communication" (credentials, DELETE). A request that is on the wire at that moment is
+cancelled and not retried; a CDR it carried stays unconfirmed and goes to the next partner that
+registers. One the network already delivered cannot be recalled.
+
 A `PUT` also hands the partner a new `TOKEN_C`; the old one stops working at once, as
 OCPI requires.
 

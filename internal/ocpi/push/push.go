@@ -49,6 +49,9 @@ type Core interface {
 type Registration interface {
 	Registration() *state.OCPIRegistration
 	Client() *client.Client
+	// Begin scopes a call to the registration read from Registration, see
+	// credentials.Registrar.Begin.
+	Begin(ctx context.Context, registration time.Time) (context.Context, context.CancelFunc, bool)
 }
 
 // Stopper is a scheduled callback that can be cancelled, as *time.Timer is.
@@ -355,7 +358,13 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 	// still describes the moment it changed.
 	body := payload{Status: evse.Status, LastUpdated: ocpi.FormatDateTime(evse.LastUpdated)}
 
-	_, err := p.opts.Registration.Client().Patch(ctx, target, body)
+	rctx, done, ok := p.opts.Registration.Begin(ctx, reg.RegisteredAt)
+	if !ok {
+		p.log.Debug("not pushing an EVSE status: the registration ended", "evse", w.uid)
+		return sent
+	}
+	defer done()
+	_, err := p.opts.Registration.Client().Patch(rctx, target, body)
 	switch {
 	case err == nil:
 		p.mu.Lock()
@@ -366,6 +375,10 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 	case ctx.Err() != nil:
 		// Shutting down: the request was cancelled, the partner did nothing
 		// wrong, and nobody needs an error for it.
+		return abandoned
+	case rctx.Err() != nil:
+		// The registration ended with the request on the wire: it was
+		// cancelled, and there is nobody to retry for.
 		return abandoned
 	}
 
