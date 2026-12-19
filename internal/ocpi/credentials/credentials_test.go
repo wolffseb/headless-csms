@@ -52,6 +52,9 @@ type fakeEMSP struct {
 
 type emspRequest struct {
 	method, path, auth string
+	// routing is the four routing headers as "from>to", e.g. "DE*EXA>NL*ABC";
+	// "" when none was sent.
+	routing string
 }
 
 func newFakeEMSP(t *testing.T) *fakeEMSP {
@@ -66,7 +69,11 @@ func (f *fakeEMSP) versionsURL() string { return f.srv.URL + "/emsp/versions" }
 
 func (f *fakeEMSP) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
-	f.requests = append(f.requests, emspRequest{method: r.Method, path: r.URL.Path, auth: r.Header.Get("Authorization")})
+	routing := ""
+	if h := r.Header; h.Get(ocpi.HeaderFromCountryCode)+h.Get(ocpi.HeaderFromPartyID)+h.Get(ocpi.HeaderToCountryCode)+h.Get(ocpi.HeaderToPartyID) != "" {
+		routing = h.Get(ocpi.HeaderFromCountryCode) + "*" + h.Get(ocpi.HeaderFromPartyID) + ">" + h.Get(ocpi.HeaderToCountryCode) + "*" + h.Get(ocpi.HeaderToPartyID)
+	}
+	f.requests = append(f.requests, emspRequest{method: r.Method, path: r.URL.Path, auth: r.Header.Get("Authorization"), routing: routing})
 	answer, version, noLocations := f.versionsAnswer, f.version, f.noLocations
 	deleteAnswer := f.deleteAnswer
 	f.mu.Unlock()
@@ -1023,6 +1030,69 @@ func TestAllowsResponseURLNormalisesTheOrigin(t *testing.T) {
 	}
 	if a, _ := credentials.Origin("https://partner.example/x"); a == "http://partner.example:80" {
 		t.Error("schemes confused")
+	}
+}
+
+// TestRoutingHeaders: transport_and_format.asciidoc § Message Routing
+// Headers: "these four headers SHALL be implemented for any request/response
+// to/from a Functional Module", and for Configuration Modules (Credentials,
+// Versions) "routing headers SHALL NOT be used". Between two platforms the
+// request's TO is the receiving party and its FROM the requesting one
+// (§ Party to Party (without Hub)).
+func TestRoutingHeaders(t *testing.T) {
+	t.Parallel()
+	h, emsp := newHarness(t), newFakeEMSP(t)
+	h.register(emsp)
+
+	// A Functional Module call, as the push and the command results make it.
+	if _, err := h.reg.Client().Get(context.Background(), emsp.srv.URL+"/emsp/2.3.0/locations"); err == nil {
+		t.Fatal("the fake has no locations GET; expected a 404")
+	}
+	client, ok := h.reg.ClientFor(h.reg.Registered())
+	if !ok {
+		t.Fatal("ClientFor refused the current registration")
+	}
+	_, _ = client.Post(context.Background(), emsp.srv.URL+"/emsp/2.3.0/commands/X/1", map[string]string{"result": "ACCEPTED"})
+	if _, err := h.reg.Unregister(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	want := map[string]string{
+		"GET /emsp/versions":             "",
+		"GET /emsp/2.3.0":                "",
+		"GET /emsp/2.3.0/locations":      "DE*EXA>NL*ABC",
+		"POST /emsp/2.3.0/commands/X/1":  "DE*EXA>NL*ABC",
+		"DELETE /emsp/2.3.0/credentials": "",
+	}
+	got := emsp.got()
+	if len(got) != len(want) {
+		t.Fatalf("the eMSP got %+v", got)
+	}
+	for _, r := range got {
+		if w := want[r.method+" "+r.path]; r.routing != w {
+			t.Errorf("%s %s: routing headers %q, want %q", r.method, r.path, r.routing, w)
+		}
+	}
+}
+
+// TestPartnerPrefersTheEMSPRole: a platform with several roles is addressed
+// as its eMSP, the role cpms's Functional Module calls are for.
+func TestPartnerPrefersTheEMSPRole(t *testing.T) {
+	t.Parallel()
+	h, emsp := newHarness(t), newFakeEMSP(t)
+	if _, ok := h.reg.Partner(); ok {
+		t.Error("a partner before registration")
+	}
+	creds := theirCredentials(tokenB, emsp.versionsURL())
+	creds["roles"] = []map[string]any{
+		{"role": "CPO", "party_id": "XYZ", "country_code": "BE", "business_details": map[string]any{"name": "Platform CPO"}},
+		{"role": "EMSP", "party_id": "ABC", "country_code": "NL", "business_details": map[string]any{"name": "Platform eMSP"}},
+	}
+	if r := h.do(http.MethodPost, "credentials", h.cfg.OCPI.TokenA, creds); r.env.StatusCode != 1000 {
+		t.Fatalf("POST: %+v", r.env)
+	}
+	if p, ok := h.reg.Partner(); !ok || p != (ocpi.Party{CountryCode: "NL", PartyID: "ABC"}) {
+		t.Errorf("Partner() = %+v, %v; want NL*ABC", p, ok)
 	}
 }
 
