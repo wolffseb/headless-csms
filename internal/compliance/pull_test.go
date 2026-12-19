@@ -213,6 +213,11 @@ func TestScenarioPullSessionsAndCDRs(t *testing.T) {
 	if got := ids(pull(emsp.ModSessions, emsp.PullQuery{DateFrom: epoch, Limit: 1})); !reflect.DeepEqual(got, []string{a, b, c}) {
 		t.Errorf("sessions at limit 1: %v", got)
 	}
+	// The Link of every page keeps date_to as well (the mock checks it), and the
+	// pages of a range are those of the range.
+	if got := ids(pull(emsp.ModSessions, emsp.PullQuery{DateFrom: epoch, DateTo: atB.Add(ms), Limit: 1})); !reflect.DeepEqual(got, []string{a, b}) {
+		t.Errorf("sessions until B at limit 1: %v", got)
+	}
 	// An offset starts where it says.
 	if got := ids(pull(emsp.ModSessions, emsp.PullQuery{DateFrom: epoch, Offset: 2})); !reflect.DeepEqual(got, []string{c}) {
 		t.Errorf("sessions from offset 2: %v", got)
