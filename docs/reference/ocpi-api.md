@@ -96,7 +96,8 @@ Versions and credentials, Configuration Modules, carry none, as OCPI requires.
 | 400 | `2001` | JSON that does not parse, invalid credentials, a malformed `date_from`/`date_to`, a negative `offset`, a `limit` below 1 |
 | 401 | `2000` | Missing or wrong token |
 | 404 | `2003` | Unknown location, EVSE or connector, on a locations request |
-| 404 | `2004` | Unknown token, on a tokens `GET` or `PATCH` |
+| 404 | `2004` | Unknown token, on a tokens `GET` |
+| 200 | `2004` | Unknown token, on a tokens `PATCH` |
 | 404 | `2000` | A tokens request for a party that is not an `EMSP` role of the registered partner |
 | 200 | `2001` | A tokens body that is JSON but not a valid Token, or does not match the URL, or a `PATCH` without `last_updated` |
 | 201 | `1000` | A token was created by `PUT` |

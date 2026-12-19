@@ -42,7 +42,7 @@ an `RFID` one.
 |---|---|---|
 | `GET` | The Token as stored | `200` with the Token, or `404` with `2004` (Unknown Token) |
 | `PUT` | Creates or replaces. Optional fields left out revert to none | `201` for a new Token, `200` for a replaced one, no `data` |
-| `PATCH` | Changes the fields it names, the rest stay. A `null` removes an optional field. **Must carry `last_updated`** | `200`, or `404` with `2004` when cpms has no such Token |
+| `PATCH` | Changes the fields it names, the rest stay. A `null` removes an optional field. **Must carry `last_updated`** | `200`, or `200` with `2004` when cpms has no such Token |
 | `POST`, `DELETE` | Not in the spec for this interface | `405` |
 
 An example `PUT` body is the spec's full RFID Token:
@@ -78,7 +78,8 @@ Token it leaves behind, and nothing changes if that is not valid.
 | The body is not JSON | `400` | `2001` |
 | The body is JSON, but not a valid Token, or does not match the URL, or a `PATCH` has no `last_updated` | `200` | `2001`, with what is wrong in `status_message` |
 | The URL's party is not an `EMSP` role of the registered partner | `404` | `2000` |
-| `GET` or `PATCH` of a Token cpms does not have | `404` | `2004` |
+| `GET` of a Token cpms does not have | `404` | `2004` |
+| `PATCH` of a Token cpms does not have | `200` | `2004`: the eMSP is to `GET`, and `PUT` it |
 | The Token could not be written to `state.json` | `200` | `3000` |
 
 The `200` for an invalid body is the spec's: "If a request is syntactically valid JSON and
