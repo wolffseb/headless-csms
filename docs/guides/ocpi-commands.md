@@ -83,7 +83,7 @@ plus 5 s, using the `call_timeout` of the charger that owns the EVSE.
 | `RESERVE_NOW` | `ReserveNow` | The token's `uid` is the OCPP `idTag`. `expiry_date` must be at least a minute ahead. Without `evse_uid`, the first `AVAILABLE` reservable EVSE of the location is taken. |
 | `CANCEL_RESERVATION` | `CancelReservation` | Finds the reservation by `reservation_id`. If its `RESERVE_NOW` is still with the station, cpms waits for the answer and then cancels it. |
 | `START_SESSION` | `RemoteStartTransaction` | The token's `uid` is the `idTag`. Without `evse_uid`, the first `AVAILABLE` EVSE is taken. |
-| `STOP_SESSION` | `RemoteStopTransaction` | `session_id` is [our transaction id](#stop_session-and-the-session_id). |
+| `STOP_SESSION` | `RemoteStopTransaction` | `session_id` is the [id of the session](#stop_session-and-the-session_id) cpms reports in its [Sessions](ocpi-sessions.md). |
 | `UNLOCK_CONNECTOR` | `UnlockConnector` | `evse_uid` and `connector_id` are required. |
 
 Ids (`location_id`, `evse_uid`, `reservation_id`, ...) are `CiString`s, so case does not
@@ -102,11 +102,12 @@ sent to the station or posted to `response_url`:
 | `location_id` is not ours | 200 | `2003` | `REJECTED` |
 | `evse_uid` or `connector_id` is unknown | 200 | `1000` | `REJECTED` |
 | The charger that owns the EVSE is not connected | 200 | `1000` | `REJECTED`, "charge point offline" |
+| `authorization_reference` is longer than 36 characters | 400 | `2001` | |
 | `token.uid` is longer than 20 characters, or not printable ASCII (it has to be an OCPP 1.6 `idTag`) | 200 | `1000` | `REJECTED` |
 | `RESERVE_NOW` with an `expiry_date` less than a minute ahead | 200 | `1000` | `REJECTED` |
 | `RESERVE_NOW` for an EVSE with `reservable: false` | 200 | `1000` | `NOT_SUPPORTED` |
 | `RESERVE_NOW` for an EVSE that holds another reservation, or with no `AVAILABLE` EVSE to pick | 200 | `1000` | `REJECTED` |
-| `STOP_SESSION` for a `session_id` that is not an active transaction | 200 | `1000` | `UNKNOWN_SESSION` |
+| `STOP_SESSION` for a `session_id` that is not an active session | 200 | `1000` | `UNKNOWN_SESSION` |
 | A command type cpms does not know (the type is an open enum) | 200 | `1000` | `NOT_SUPPORTED` |
 
 A response that is not `ACCEPTED` has `timeout: 0`: no result is coming.
@@ -222,13 +223,25 @@ station keeps what it is told in its Authorization Cache, and an `Accepted` with
 
 Tags compare case-insensitively. cpms does not authorise tokens with the partner
 (`POST tokens/{uid}/authorize`); the spec lets a CPO trust the eMSP to send valid ones.
+A tag that comes from config has no eMSP token, and its session is [not shared](ocpi-sessions.md#sessions-without-an-emsp-token).
 
 ## `STOP_SESSION` and the `session_id`
 
-OCPI identifies a session by the `session_id` it learns from the Sessions module, which cpms
-does not have. cpms therefore reads `session_id` as **its own transaction id**: the one
-`cpms status` shows for the running session, and the one in the log. A partner learns it only
-out of band. A `session_id` that is not an active transaction gets `UNKNOWN_SESSION` at once.
+`session_id` is the `id` of a [Session](ocpi-sessions.md) cpms has pushed to the partner. For
+an OCPP 1.6 station that is the transaction id, the one `cpms status` shows for the running
+session. A `session_id` that is not an active session, including one that has completed,
+gets `UNKNOWN_SESSION` at once.
+
+## `authorization_reference` and the token
+
+`RESERVE_NOW` and `START_SESSION` may carry an `authorization_reference`, and always carry a
+`token`. cpms keeps both: with the reservation (and in `state.json`, so that they survive a
+restart) for `RESERVE_NOW`, and for 15 minutes for `START_SESSION`. The session that the
+station then starts, redeeming the reservation or on the EVSE the `START_SESSION` named
+with that tag, has the token as its `cdr_token`, `auth_method` `COMMAND` and the reference as
+its `authorization_reference`. OCPP 1.6 has nothing to tie a remote start to the
+`StartTransaction` it causes, so the match is by tag and EVSE inside that window, once.
+Details: [Sessions](ocpi-sessions.md#where-a-session-gets-its-token-and-reference).
 
 ## Several chargers
 
@@ -242,7 +255,7 @@ charger's too.
   it holds the EVSE until it expires, and cpms answers `EVSE_OCCUPIED` meanwhile. See
   [`control`](../architecture/overview.md#reservations).
 - Results are not kept across a restart of cpms.
-- No Sessions module, CDRs or tariffs.
+- No CDRs or tariffs. Sessions are [pushed](ocpi-sessions.md); the Sessions sender interface (`GET`) is not served yet.
 
 ## Try it without hardware
 

@@ -867,6 +867,36 @@ func TestPartyAndPushEndpoint(t *testing.T) {
 	}
 }
 
+// The sessions receiver is the RECEIVER one, not the SENDER; and the party the
+// routing headers are addressed to is the EMSP role.
+func TestSessionsEndpointAndEMSPRole(t *testing.T) {
+	t.Parallel()
+	reg := &state.OCPIRegistration{
+		Roles: []state.PartyRole{
+			{CountryCode: "DE", PartyID: "HUB", Role: "HUB"},
+			{CountryCode: "nl", PartyID: "ABC", Role: "emsp"},
+		},
+		Endpoints: []state.Endpoint{
+			{Identifier: "sessions", Role: "SENDER", URL: "http://x/sender"},
+			{Identifier: "locations", Role: "RECEIVER", URL: "http://x/locations"},
+			{Identifier: "sessions", Role: "RECEIVER", URL: "http://x/sessions"},
+		},
+	}
+	if got, ok := credentials.SessionsEndpoint(reg); !ok || got != "http://x/sessions" {
+		t.Errorf("SessionsEndpoint = %q, %v", got, ok)
+	}
+	if role, ok := credentials.EMSPRole(reg); !ok || role.CountryCode != "nl" || role.PartyID != "ABC" {
+		t.Errorf("EMSPRole = %+v, %v", role, ok)
+	}
+	none := &state.OCPIRegistration{Roles: []state.PartyRole{{Role: "HUB"}}}
+	if _, ok := credentials.SessionsEndpoint(none); ok {
+		t.Error("SessionsEndpoint found one in a registration with no endpoints")
+	}
+	if _, ok := credentials.EMSPRole(none); ok {
+		t.Error("EMSPRole found one in a registration with no eMSP")
+	}
+}
+
 // A call that belongs to one registration (a command's result) is made only
 // while that registration is current. A PUT, which rotates TOKEN_B, keeps the
 // registration; an unregistration, or another registration, ends it.

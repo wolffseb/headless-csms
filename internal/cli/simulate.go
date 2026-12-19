@@ -35,6 +35,7 @@ func newSimulateChargerCommand(opts *options) *cobra.Command {
 		meterEvery      time.Duration
 		reconnect       bool
 		allowForeignTag bool
+		stdin           bool
 		idTag           string
 		vendor          string
 		model           string
@@ -55,13 +56,21 @@ func newSimulateChargerCommand(opts *options) *cobra.Command {
 			"--reconnect redials with backoff (1s, 2s, 4s ... up to 30s) when the\n" +
 			"connection drops, then boots and reports every status again.\n\n" +
 			"A reserved connector refuses a start (local or remote) for any tag but the\n" +
-			"reserved one, as OCPP 1.6 requires; --allow-foreign-tag lets it through.",
+			"reserved one, as OCPP 1.6 requires; --allow-foreign-tag lets it through.\n\n" +
+			"--stdin reads driver actions from standard input, one per line: tap and\n" +
+			"start (present a card), stop and unplug. Type help there for the list.\n\n" +
+			"--id may name a station the config does not know when --csms or --connectors\n" +
+			"is given, to pose as another station against a CSMS that is not ours.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			logger, err := newLogger(cmd.ErrOrStderr(), logLevel)
 			if err != nil {
 				return err
 			}
+
+			// An id the config does not list is a station of someone else's,
+			// as long as the caller says where it is or what it has.
+			foreign := id != "" && (csmsURL != "" || connectors != 0)
 
 			// The config supplies the defaults but is not required: the
 			// simulator is just as useful pointed at someone else's CSMS.
@@ -70,9 +79,10 @@ func newSimulateChargerCommand(opts *options) *cobra.Command {
 					csmsURL = csmsURLFromBind(cfg.Server.OCPPBind)
 				}
 				// With several chargers there is no default station, and an id
-				// that is not one of them is a typo, not a foreign CSMS.
+				// that is not one of them is a typo, unless --csms or
+				// --connectors say it is meant to be somebody else's.
 				if len(cfg.Chargers) > 1 {
-					if _, err := control.ResolveCharger(cfg, id); err != nil {
+					if _, err := control.ResolveCharger(cfg, id); err != nil && !foreign {
 						return fmt.Errorf("--id: %w", err)
 					}
 				}
@@ -120,6 +130,9 @@ func newSimulateChargerCommand(opts *options) *cobra.Command {
 				id, connectors, scenario, csmsURL)
 			fmt.Fprintln(cmd.OutOrStdout(), "press Ctrl-C to stop")
 
+			if stdin {
+				go serveSimulateCommands(ctx, sim, cmd.InOrStdin(), cmd.OutOrStdout())
+			}
 			return sim.Run(ctx)
 		},
 	}
@@ -133,6 +146,7 @@ func newSimulateChargerCommand(opts *options) *cobra.Command {
 	f.DurationVar(&meterEvery, "meter-interval", 0, "send MeterValues this often during a transaction, e.g. 10s (default: off)")
 	f.BoolVar(&reconnect, "reconnect", false, "redial with backoff when the connection drops, instead of exiting")
 	f.BoolVar(&allowForeignTag, "allow-foreign-tag", false, "start a session for another tag on a reserved connector, instead of refusing it (to test a CSMS)")
+	f.BoolVar(&stdin, "stdin", false, "read driver actions (tap, start, stop, unplug) from standard input, one per line")
 	f.StringVar(&idTag, "tag", "", "RFID tag to quote when starting locally (default: the config's default_id_tag)")
 	f.StringVar(&vendor, "vendor", "", "chargePointVendor to report")
 	f.StringVar(&model, "model", "", "chargePointModel to report")

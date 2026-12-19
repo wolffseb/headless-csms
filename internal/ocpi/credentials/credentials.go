@@ -341,6 +341,25 @@ func PushEndpoint(reg *state.OCPIRegistration) (string, bool) {
 	return ep.URL, ok
 }
 
+// SessionsEndpoint is the counterparty's Sessions receiver, which sessions are
+// pushed to, if it has one.
+func SessionsEndpoint(reg *state.OCPIRegistration) (string, bool) {
+	ep, ok := findEndpoint(reg.Endpoints, "sessions", string(ocpi.RoleReceiver))
+	return ep.URL, ok
+}
+
+// EMSPRole is the role the counterparty registered as eMSP, whose country
+// code and party id address the routing headers of what is sent to it. It
+// reports false when the counterparty registered no eMSP role.
+func EMSPRole(reg *state.OCPIRegistration) (state.PartyRole, bool) {
+	for _, r := range reg.Roles {
+		if strings.EqualFold(r.Role, "EMSP") {
+			return r, true
+		}
+	}
+	return state.PartyRole{}, false
+}
+
 // findEndpoint looks up a module endpoint; an empty role matches any.
 func findEndpoint(eps []state.Endpoint, identifier, role string) (state.Endpoint, bool) {
 	for _, ep := range eps {

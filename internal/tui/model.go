@@ -182,7 +182,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case eventMsg:
 		e := core.Event(msg)
-		if e.Kind != core.EventHeartbeat && e.Kind != core.EventMeterValues {
+		// A session update has no news for the driver of the screen: the
+		// transaction events already said the session began and ended.
+		if e.Kind != core.EventHeartbeat && e.Kind != core.EventMeterValues && e.Kind != core.EventSessionUpdated {
 			at := e.At
 			if at.IsZero() {
 				at = m.now()

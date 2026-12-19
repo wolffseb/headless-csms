@@ -54,6 +54,7 @@ The [quickstart](quickstart.md) walks through it, output included.
 | OCPI versions, credentials, locations | [OCPI API](reference/ocpi-api.md) | :material-check: |
 | Push status changes to the partner | [OCPI `PATCH`](guides/ocpi-push.md) | :material-check: |
 | OCPI commands (`RESERVE_NOW`, ...) | [Commands module](guides/ocpi-commands.md) | :material-check: |
+| Push sessions to the partner | [OCPI `PUT` and `PATCH`](guides/ocpi-sessions.md) | :material-check: |
 | Operate from one screen | [Terminal UI of `cpms run`](guides/terminal-ui.md) | :material-check: |
 | OCPP 2.0.1 | | planned |
 

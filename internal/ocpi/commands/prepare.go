@@ -178,6 +178,9 @@ func (r *Receiver) reserveNow(b *body) (*plan, *refusal) {
 			Source:            "ocpi",
 			OCPIReservationID: b.ReservationID,
 			ResponseURL:       b.ResponseURL,
+			Token:             tokenOf(b.Token),
+			// Kept with the reservation, for the session that redeems it.
+			AuthorizationReference: b.AuthorizationReference,
 
 			ResponseRegistration: b.registration,
 		})
@@ -248,31 +251,31 @@ func (r *Receiver) startSession(b *body) (*plan, *refusal) {
 	return &plan{charger: r.opts.Config.ChargerOf(e), run: func(ctx context.Context) error {
 		// The station will ask whether it may start for this tag, and the
 		// spec has the CPO trust the eMSP to send valid tokens.
-		r.opts.Core.AuthoriseTag(b.Token.UID, core.TagGrantWindow)
+		// The session the station then starts for this tag on this EVSE
+		// carries the token and the authorization_reference.
+		r.opts.Core.GrantAuthorization(core.Authorization{
+			IDTag: b.Token.UID, Token: b.Token.cdrToken(), Method: core.AuthCommand,
+			Reference: b.AuthorizationReference, EVSEUID: e.UID,
+		}, core.TagGrantWindow)
 		return r.opts.Control.Start(ctx, e.UID, b.Token.UID)
 	}}, nil
 }
 
-// stopSession reads session_id as our transaction id, the one `cpms status`
-// shows: there is no Sessions module, so that is the only session id cpms has.
+// stopSession reads session_id as the id of an OCPI session (Session.id): the
+// one cpms reports in its Sessions. For an OCPP 1.6 session that is its
+// transaction id, the one `cpms status` shows.
 func (r *Receiver) stopSession(b *body) (*plan, *refusal) {
-	snap := r.opts.Core.Snapshot()
-	for _, cp := range snap.ChargePoints {
-		for _, tx := range cp.Transactions {
-			if !tx.Active() || !strings.EqualFold(tx.ID, b.SessionID) {
-				continue
-			}
-			e, ok := r.opts.Config.EVSEByUID(tx.EVSEUID)
-			if !ok {
-				return nil, reject("session %q is on %s, which is not a configured EVSE", b.SessionID, tx.EVSEUID)
-			}
-			if !cp.Online {
-				return nil, reject("charge point offline (%s)", cp.ID)
-			}
-			return &plan{charger: r.opts.Config.ChargerOf(e), run: func(ctx context.Context) error {
-				return r.opts.Control.Stop(ctx, tx.EVSEUID, tx.ID)
-			}}, nil
+	if se, ok := r.opts.Core.Session(b.SessionID); ok && se.Active() {
+		e, ok := r.opts.Config.EVSEByUID(se.EVSEUID)
+		if !ok {
+			return nil, reject("session %q is on %s, which is not a configured EVSE", b.SessionID, se.EVSEUID)
 		}
+		if cp, ok := r.opts.Core.Snapshot().ChargePoint(se.ChargePointID); !ok || !cp.Online {
+			return nil, reject("charge point offline (%s)", se.ChargePointID)
+		}
+		return &plan{charger: r.opts.Config.ChargerOf(e), run: func(ctx context.Context) error {
+			return r.opts.Control.Stop(ctx, se.EVSEUID, se.TransactionID)
+		}}, nil
 	}
 	return nil, &refusal{
 		response: ResponseUnknownSession, code: ocpi.StatusSuccess,
@@ -297,4 +300,13 @@ func (r *Receiver) unlockConnector(b *body) (*plan, *refusal) {
 	return &plan{charger: r.opts.Config.ChargerOf(e), run: func(ctx context.Context) error {
 		return r.opts.Control.Unlock(ctx, e.UID)
 	}}, nil
+}
+
+// tokenOf is the token of a command as core.Reservation keeps it, or nil.
+func tokenOf(t *token) *core.CdrToken {
+	if t == nil {
+		return nil
+	}
+	c := t.cdrToken()
+	return &c
 }

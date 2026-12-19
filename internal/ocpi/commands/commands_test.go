@@ -192,6 +192,18 @@ func TestSynchronousAnswers(t *testing.T) {
 		{name: "no session_id", command: "STOP_SESSION",
 			body: func(s *stage) any { return map[string]any{"response_url": s.emsp.url("x")} },
 			http: 400, code: 2001},
+		// mod_commands.asciidoc, StartSession and ReserveNow:
+		// authorization_reference is CiString(36).
+		{name: "an authorization_reference over 36 characters", command: "START_SESSION",
+			body: func(s *stage) any {
+				return s.startBody("x", map[string]any{"authorization_reference": strings.Repeat("a", 37)})
+			},
+			http: 400, code: 2001},
+		{name: "an authorization_reference over 36 characters on a reservation", command: "RESERVE_NOW",
+			body: func(s *stage) any {
+				return s.reserveBody("x", map[string]any{"authorization_reference": strings.Repeat("a", 37)})
+			},
+			http: 400, code: 2001},
 		{name: "a reservation_id over 36 characters", command: "CANCEL_RESERVATION",
 			body: func(s *stage) any {
 				return map[string]any{"response_url": s.emsp.url("x"), "reservation_id": strings.Repeat("r", 37)}

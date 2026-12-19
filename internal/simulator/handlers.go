@@ -105,9 +105,11 @@ func (s *Simulator) reserveNow(ctx context.Context, payload json.RawMessage) (an
 		s.mu.Unlock()
 		return v16.ReserveNowConf{Status: v16.ReservationRejected}, nil
 	}
-	// A connector already in a session, with a car still at it (Finishing), or
-	// already held, cannot be reserved.
-	if c.transactionID != 0 || c.status == v16.StatusCharging || c.status == v16.StatusPreparing ||
+	// A connector already in a session, about to start one (it accepted a
+	// remote start whose StartTransaction has not gone out yet), with a car
+	// still at it (Finishing), or already held, cannot be reserved. Accepting
+	// here would only make the station refuse its own start a moment later.
+	if c.transactionID != 0 || c.starting || c.status == v16.StatusCharging || c.status == v16.StatusPreparing ||
 		c.status == v16.StatusFinishing {
 		s.mu.Unlock()
 		return v16.ReserveNowConf{Status: v16.ReservationOccupied}, nil
@@ -181,15 +183,19 @@ func (s *Simulator) remoteStart(ctx context.Context, payload json.RawMessage) (a
 
 	s.mu.Lock()
 	c, ok := s.connectors[connectorID]
-	if !ok || c.transactionID != 0 || s.refusesTagLocked(c, req.IDTag) {
+	// A connector that is charging, or has already accepted a start, rejects
+	// a second one (OCPP 1.6 section 5.11: the station "SHALL" only start for
+	// a connector that can). The first session must not be touched.
+	if !ok || c.transactionID != 0 || c.starting || s.refusesTagLocked(c, req.IDTag) {
 		s.mu.Unlock()
 		return v16.RemoteStartTransactionConf{Status: v16.CmdRejected}, nil
 	}
+	c.starting = true
 	s.mu.Unlock()
 
 	idTag := req.IDTag
 	s.after(ctx, func(ctx context.Context) {
-		if err := s.startTransaction(ctx, connectorID, idTag); err != nil {
+		if _, err := s.runStart(ctx, connectorID, idTag); err != nil {
 			s.log.Warn("starting transaction", "connector", connectorID, "error", err)
 		}
 	})
@@ -217,7 +223,7 @@ func (s *Simulator) remoteStop(ctx context.Context, payload json.RawMessage) (an
 	}
 
 	s.after(ctx, func(ctx context.Context) {
-		if err := s.stopTransaction(ctx, target, "Remote"); err != nil {
+		if _, err := s.stopTransaction(ctx, target, "Remote", ""); err != nil {
 			s.log.Warn("stopping transaction", "connector", target, "error", err)
 		}
 	})
@@ -305,7 +311,7 @@ func (s *Simulator) firstFreeConnector() (int, bool) {
 	defer s.mu.Unlock()
 
 	for i := 1; i <= s.opts.Connectors; i++ {
-		if c, ok := s.connectors[i]; ok && c.transactionID == 0 {
+		if c, ok := s.connectors[i]; ok && c.transactionID == 0 && !c.starting {
 			return i, true
 		}
 	}
@@ -322,36 +328,91 @@ func (s *Simulator) refusesTagLocked(c *connector, idTag string) bool {
 		!strings.EqualFold(idTag, c.reservedTag)
 }
 
-// startTransaction opens a session and reports it, as a station does once a
-// car is actually drawing power.
+// startTransaction opens a session on a connector nobody else is starting one
+// on, and reports it; see runStart. It refuses, with an error, a connector
+// that is charging or about to, or that is reserved for another tag.
+func (s *Simulator) startTransaction(ctx context.Context, connectorID int, idTag string) error {
+	if idTag == "" {
+		idTag = s.opts.IDTag
+	}
+	if refusal, err := s.claimStart(connectorID, idTag); err != nil {
+		return err
+	} else if refusal != "" {
+		return fmt.Errorf("connector %d: %s", connectorID, refusal)
+	}
+	_, err := s.runStart(ctx, connectorID, idTag)
+	return err
+}
+
+// claimStart reserves the connector for one start, so that two of them (a
+// card and a RemoteStartTransaction, say) cannot both run on it: the second
+// would overwrite the first's session. It returns a refusal, with a nil
+// error, when the connector is not free for idTag, and an error when there is
+// no such connector. A successful claim is ended by runStart, or by
+// releaseStart if the start never gets that far.
+func (s *Simulator) claimStart(connectorID int, idTag string) (Refusal, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	c, ok := s.connectors[connectorID]
+	if !ok {
+		return "", fmt.Errorf("simulator: no connector %d", connectorID)
+	}
+	switch {
+	case c.transactionID != 0 || c.starting:
+		return RefusedBusy, nil
+	case s.refusesTagLocked(c, idTag):
+		return RefusedReserved, nil
+	}
+	c.starting = true
+	return "", nil
+}
+
+func (s *Simulator) releaseStart(connectorID int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c, ok := s.connectors[connectorID]; ok {
+		c.starting = false
+	}
+}
+
+// startOutcome is what runStart tells its caller about the CSMS's part.
+type startOutcome struct {
+	// started is true when a session is running: the CSMS accepted it, or
+	// the station is offline and went ahead under a placeholder id.
+	started bool
+	// status is the idTagInfo.status of the StartTransaction.conf, "" when
+	// there was none (queued offline, or the call failed).
+	status string
+	// transactionID is the id the CSMS assigned, 0 when started offline.
+	transactionID int
+}
+
+// runStart opens a session and reports it, as a station does once a car is
+// actually drawing power. The caller holds the connector's claim (see
+// claimStart), which runStart always ends.
 //
 // The session opens under a placeholder id before StartTransaction goes out,
 // so that its meter stream and its stop can refer to it whether or not the
 // CSMS can be reached. With Reconnect and no connection, it simply goes on
 // under the placeholder, and the queued StartTransaction's answer brings the
 // real id later (see assignLocked). If the CSMS answers at once, the session
-// has the CSMS's id by the time this returns, or is undone if the CSMS
-// refused it.
-func (s *Simulator) startTransaction(ctx context.Context, connectorID int, idTag string) error {
-	if idTag == "" {
-		idTag = s.opts.IDTag
-	}
+// has the CSMS's id by the time this returns, or is ended if the CSMS
+// refused it: OCPP 1.6 section 3.5.4 (StopTransactionOnInvalidId, default
+// true) has the station stop a transaction whose StartTransaction.conf is
+// not Accepted, so a StopTransaction with reason DeAuthorized follows, the
+// same as for a session started offline (see deauthorizeLocked).
+func (s *Simulator) runStart(ctx context.Context, connectorID int, idTag string) (startOutcome, error) {
+	var out startOutcome
 
 	s.mu.Lock()
-	c, ok := s.connectors[connectorID]
-	if !ok {
-		s.mu.Unlock()
-		return fmt.Errorf("no connector %d", connectorID)
-	}
-	if s.refusesTagLocked(c, idTag) {
-		s.mu.Unlock()
-		return fmt.Errorf("connector %d is reserved for another idTag", connectorID)
-	}
+	c := s.connectors[connectorID]
 	s.mu.Unlock()
 
 	// Preparing first: a car is connected but no energy flows yet.
 	if err := s.SetConnectorStatus(ctx, connectorID, v16.StatusPreparing); err != nil {
-		return err
+		s.releaseStart(connectorID)
+		return out, err
 	}
 
 	s.callMu.Lock()
@@ -376,6 +437,8 @@ func (s *Simulator) startTransaction(ctx context.Context, connectorID int, idTag
 		req.ReservationID = &reservationID
 	}
 	c.transactionID = localID
+	c.idTag = idTag
+	c.starting = false
 	c.reservationID = 0
 	c.meter.begin(now)
 	s.startMeterLocked(connectorID, c)
@@ -398,32 +461,67 @@ func (s *Simulator) startTransaction(ctx context.Context, connectorID int, idTag
 		c.status = v16.StatusCharging
 	}
 	s.mu.Unlock()
+
+	var conf v16.StartTransactionConf
+	if err == nil && !queued {
+		if err = decodeInto(answer, &conf); err != nil {
+			err = fmt.Errorf("response: %w", err)
+		}
+	}
+	if !queued && err == nil && conf.IDTagInfo.Status != v16.AuthAccepted {
+		// Still under the CALL slot, so that no sample of this session can
+		// follow its StopTransaction.
+		s.deauthorizeStartLocked(ctx, connectorID, reservationID, conf)
+	}
 	s.callMu.Unlock()
 
 	if queued {
 		s.log.Info("transaction started offline",
 			"connector", connectorID, "placeholder_id", localID, "id_tag", idTag)
-		return nil
+		out.started = true
+		return out, nil
 	}
 
-	var conf v16.StartTransactionConf
-	if err == nil {
-		if err = decodeInto(answer, &conf); err != nil {
-			err = fmt.Errorf("response: %w", err)
-		}
-	}
-	if err != nil || conf.IDTagInfo.Status != v16.AuthAccepted {
+	if err != nil {
 		s.undoStart(connectorID, reservationID)
-		if err != nil {
-			return fmt.Errorf("StartTransaction: %w", err)
-		}
+		return out, fmt.Errorf("StartTransaction: %w", err)
+	}
+	out.status = conf.IDTagInfo.Status
+	if conf.IDTagInfo.Status != v16.AuthAccepted {
 		s.log.Warn("csms refused the token", "id_tag", idTag, "status", conf.IDTagInfo.Status)
-		return s.SetConnectorStatus(ctx, connectorID, v16.StatusAvailable)
+		return out, s.SetConnectorStatus(ctx, connectorID, v16.StatusAvailable)
 	}
 
+	out.started, out.transactionID = true, conf.TransactionID
 	s.log.Info("transaction started",
 		"connector", connectorID, "transaction_id", conf.TransactionID, "id_tag", idTag)
-	return s.SetConnectorStatus(ctx, connectorID, v16.StatusCharging)
+	return out, s.SetConnectorStatus(ctx, connectorID, v16.StatusCharging)
+}
+
+// deauthorizeStartLocked ends the session whose StartTransaction the CSMS
+// answered with an idTagInfo that is not Accepted: the connector goes back to
+// idle, still holding its reservation, and a StopTransaction for the id the
+// CSMS assigned (cpms answers an unknown tag with 0) says so, with reason
+// DeAuthorized. The caller holds callMu.
+func (s *Simulator) deauthorizeStartLocked(ctx context.Context, connectorID, reservationID int, conf v16.StartTransactionConf) {
+	s.mu.Lock()
+	c := s.connectors[connectorID]
+	meterStop := c.meter.register()
+	s.mu.Unlock()
+	s.undoStart(connectorID, reservationID)
+
+	s.log.Warn("csms did not accept the token; ending the session",
+		"connector", connectorID, "transaction_id", conf.TransactionID, "status", conf.IDTagInfo.Status)
+	m := &txMessage{action: v16.ActionStopTransaction, stop: &v16.StopTransactionReq{
+		TransactionID: conf.TransactionID,
+		MeterStop:     meterStop,
+		Timestamp:     s.opts.Now().UTC().Format(time.RFC3339),
+		Reason:        "DeAuthorized",
+	}}
+	s.deliverTxLocked(ctx, m)
+	if m.err != nil {
+		s.log.Warn("sending the StopTransaction of a refused session", "error", m.err)
+	}
 }
 
 // undoStart closes a session the CSMS did not open, leaving the connector as
@@ -435,15 +533,17 @@ func (s *Simulator) undoStart(connectorID, reservationID int) {
 	c := s.connectors[connectorID]
 	stopMeterLocked(c)
 	c.transactionID = 0
+	c.idTag = ""
 	c.reservationID = reservationID
 	s.clearTxProfilesLocked(connectorID)
 }
 
-// stopTransaction closes a session and reports it.
-func (s *Simulator) stopTransaction(ctx context.Context, connectorID int, reason string) error {
-	txID, err := s.sendStopTransaction(ctx, connectorID, reason)
+// stopTransaction closes a session and reports it. idTag, when not empty, is
+// the tag that asked for the stop and goes into the StopTransaction.
+func (s *Simulator) stopTransaction(ctx context.Context, connectorID int, reason, idTag string) (int, error) {
+	txID, err := s.sendStopTransaction(ctx, connectorID, reason, idTag)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	// A session stopped before the CSMS numbered it has only the placeholder.
@@ -456,9 +556,9 @@ func (s *Simulator) stopTransaction(ctx context.Context, connectorID int, reason
 
 	// Finishing, then free: the cable is still in before the driver takes it.
 	if err := s.SetConnectorStatus(ctx, connectorID, v16.StatusFinishing); err != nil {
-		return err
+		return txID, err
 	}
-	return s.SetConnectorStatus(ctx, connectorID, v16.StatusAvailable)
+	return txID, s.SetConnectorStatus(ctx, connectorID, v16.StatusAvailable)
 }
 
 // sendStopTransaction ends the session's meter stream and sends
@@ -467,7 +567,7 @@ func (s *Simulator) stopTransaction(ctx context.Context, connectorID int, reason
 // It holds the CALL slot from before the meter is read until the answer, the
 // same slot a meter sample holds, so that no sample of this session can go
 // out after its StopTransaction.
-func (s *Simulator) sendStopTransaction(ctx context.Context, connectorID int, reason string) (int, error) {
+func (s *Simulator) sendStopTransaction(ctx context.Context, connectorID int, reason, idTag string) (int, error) {
 	s.callMu.Lock()
 	defer s.callMu.Unlock()
 
@@ -490,6 +590,7 @@ func (s *Simulator) sendStopTransaction(ctx context.Context, connectorID int, re
 	// is read when it samples.
 	meterStop := c.meter.register()
 	c.transactionID = 0
+	c.idTag = ""
 	s.clearTxProfilesLocked(connectorID)
 	s.mu.Unlock()
 
@@ -497,6 +598,7 @@ func (s *Simulator) sendStopTransaction(ctx context.Context, connectorID int, re
 		TransactionID: txID,
 		MeterStop:     meterStop,
 		Timestamp:     s.opts.Now().UTC().Format(time.RFC3339),
+		IDTag:         idTag,
 		Reason:        reason,
 	}}
 	s.deliverTxLocked(ctx, m)
@@ -516,7 +618,8 @@ func (s *Simulator) StartTransaction(ctx context.Context, connectorID int) error
 
 // StopTransaction ends a session locally.
 func (s *Simulator) StopTransaction(ctx context.Context, connectorID int) error {
-	return s.stopTransaction(ctx, connectorID, "Local")
+	_, err := s.stopTransaction(ctx, connectorID, "Local", "")
+	return err
 }
 
 // after runs a command's side effect once the response to that command has
@@ -531,7 +634,7 @@ func (s *Simulator) after(_ context.Context, fn func(context.Context)) {
 		defer s.wg.Done()
 
 		select {
-		case <-time.After(commandSettle):
+		case <-time.After(s.settle):
 		case <-s.done:
 			return
 		}

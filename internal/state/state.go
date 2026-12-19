@@ -30,7 +30,13 @@ import "time"
 //
 // Version 3 added reservations[].response_registration. A version 2 file has
 // none, which decodes as the zero time: the migration is the same as from 1.
-const Version = 3
+//
+// Version 4 added sessions (the OCPI Sessions module's history) and, on each
+// reservation, token and authorization_reference. A version 3 file has
+// neither, which decodes as no sessions and a reservation without a token:
+// the migration is the same as from 1. A transaction that is active in an
+// older file gets its session when core loads it.
+const Version = 4
 
 // State is the whole of state.json.
 type State struct {
@@ -52,6 +58,10 @@ type State struct {
 	// station is the source of truth: it may have dropped them since, for
 	// instance on a reboot.
 	ChargingProfiles []ChargingProfile `json:"charging_profiles"`
+	// Sessions are the OCPI sessions: every active one, and the most recent
+	// completed ones (see core.MaxCompletedSessions). Unlike Transactions
+	// this is a history, which the Sessions sender interface serves from.
+	Sessions []Session `json:"sessions"`
 }
 
 // OCPIRegistration is what the counterparty told us during the credentials
@@ -93,6 +103,67 @@ type Reservation struct {
 	// ResponseRegistration is the registered_at of the partner registration
 	// ResponseURL belongs to; results go there only while it is still current.
 	ResponseRegistration time.Time `json:"response_registration,omitzero"`
+	// Token is the OCPI token a RESERVE_NOW carried, and AuthorizationReference
+	// the reference the eMSP gave with it: the session that redeems the
+	// reservation carries both.
+	Token                  *CdrToken `json:"token,omitempty"`
+	AuthorizationReference string    `json:"authorization_reference,omitempty"`
+}
+
+// CdrToken is the OCPI CdrToken (the identity of the token a session was
+// started with).
+type CdrToken struct {
+	CountryCode string `json:"country_code"`
+	PartyID     string `json:"party_id"`
+	UID         string `json:"uid"`
+	Type        string `json:"type"`
+	ContractID  string `json:"contract_id"`
+}
+
+// Session is an OCPI session, as core keeps it.
+type Session struct {
+	// ID is the OCPI Session.id.
+	ID            string `json:"id"`
+	ChargePointID string `json:"charge_point_id"`
+	// TransactionID is the OCPP transaction the session is for.
+	TransactionID string `json:"transaction_id"`
+	EVSEUID       string `json:"evse_uid"`
+	ConnectorID   int    `json:"connector_id"`
+	// LocationID and OCPIConnectorID are empty for an EVSE that is not in
+	// config: such a session cannot be shared.
+	LocationID      string `json:"location_id,omitempty"`
+	OCPIConnectorID string `json:"ocpi_connector_id,omitempty"`
+	Currency        string `json:"currency"`
+	// Token is nil for a tag cpms knows only from its own config: there is
+	// no eMSP token to name.
+	Token                  *CdrToken `json:"cdr_token,omitempty"`
+	AuthMethod             string    `json:"auth_method"`
+	AuthorizationReference string    `json:"authorization_reference,omitempty"`
+	StartedAt              time.Time `json:"started_at"`
+	EndedAt                time.Time `json:"ended_at,omitzero"`
+	MeterStartWh           int       `json:"meter_start_wh"`
+	// EnergyWh is the energy of the session so far, in Wh: the sum of the
+	// periods' energy.
+	EnergyWh    int             `json:"energy_wh"`
+	Status      string          `json:"status"`
+	Periods     []SessionPeriod `json:"charging_periods"`
+	LastUpdated time.Time       `json:"last_updated"`
+	// BoundaryAt and BoundaryWh are where the next period starts: the time of
+	// the newest reading that closed one, and the session's energy then.
+	BoundaryAt time.Time `json:"boundary_at"`
+	BoundaryWh int       `json:"boundary_wh"`
+}
+
+// SessionPeriod is one OCPI ChargingPeriod.
+type SessionPeriod struct {
+	Start      time.Time          `json:"start_date_time"`
+	Dimensions []SessionDimension `json:"dimensions"`
+}
+
+// SessionDimension is one OCPI CdrDimension.
+type SessionDimension struct {
+	Type   string  `json:"type"`
+	Volume float64 `json:"volume"`
 }
 
 // Transaction is an active charging transaction.
@@ -140,7 +211,7 @@ type ChargingPeriod struct {
 func empty() State {
 	return State{
 		Version: Version, Reservations: []Reservation{}, Transactions: []Transaction{},
-		ChargingProfiles: []ChargingProfile{},
+		ChargingProfiles: []ChargingProfile{}, Sessions: []Session{},
 	}
 }
 
@@ -152,6 +223,16 @@ func (s State) clone() State {
 	out.ChargingProfiles = make([]ChargingProfile, len(s.ChargingProfiles))
 	for i, p := range s.ChargingProfiles {
 		out.ChargingProfiles[i] = p.clone()
+	}
+	out.Sessions = make([]Session, len(s.Sessions))
+	for i, se := range s.Sessions {
+		out.Sessions[i] = se.clone()
+	}
+	for i, r := range s.Reservations {
+		if r.Token != nil {
+			t := *r.Token
+			out.Reservations[i].Token = &t
+		}
 	}
 	if s.OCPI != nil {
 		reg := *s.OCPI
@@ -195,6 +276,25 @@ func (s *State) normalize() {
 	for i := range s.Transactions {
 		s.Transactions[i].StartedAt = s.Transactions[i].StartedAt.UTC()
 	}
+	if s.Sessions == nil {
+		s.Sessions = []Session{}
+	}
+	for i := range s.Sessions {
+		se := &s.Sessions[i]
+		se.StartedAt = se.StartedAt.UTC()
+		se.EndedAt = se.EndedAt.UTC()
+		se.LastUpdated = se.LastUpdated.UTC()
+		se.BoundaryAt = se.BoundaryAt.UTC()
+		if se.Periods == nil {
+			se.Periods = []SessionPeriod{}
+		}
+		for j := range se.Periods {
+			se.Periods[j].Start = se.Periods[j].Start.UTC()
+			if se.Periods[j].Dimensions == nil {
+				se.Periods[j].Dimensions = []SessionDimension{}
+			}
+		}
+	}
 	if s.OCPI != nil {
 		s.OCPI.RegisteredAt = s.OCPI.RegisteredAt.UTC()
 	}
@@ -223,4 +323,18 @@ func utcPtr(t *time.Time) *time.Time {
 	}
 	u := t.UTC()
 	return &u
+}
+
+// clone deep-copies a session: its token and periods.
+func (se Session) clone() Session {
+	out := se
+	if se.Token != nil {
+		t := *se.Token
+		out.Token = &t
+	}
+	out.Periods = make([]SessionPeriod, len(se.Periods))
+	for i, p := range se.Periods {
+		out.Periods[i] = SessionPeriod{Start: p.Start, Dimensions: append([]SessionDimension{}, p.Dimensions...)}
+	}
+	return out
 }
