@@ -552,6 +552,16 @@ func TestRequestBodies(t *testing.T) {
 		}
 	}
 
+	// Valid JSON of the wrong shape has passed the transport layer:
+	// status_codes.asciidoc § Status codes, "an HTTP error status code MUST
+	// NOT be returned" for it, so HTTP 200 with 2001.
+	for name, body := range map[string]string{"an array": `[1]`, "a string": `"x"`, "a number": `5`} {
+		r := f.do(http.MethodPost, echo, token, strings.NewReader(body))
+		if r.status != http.StatusOK || r.env.StatusCode != int(ocpi.StatusInvalidParameters) {
+			t.Errorf("%s: HTTP %d, status_code %d; want 200 and 2001", name, r.status, r.env.StatusCode)
+		}
+	}
+
 	// Peers add vendor fields; refusing them is against the spec.
 	r := f.do(http.MethodPost, echo, token, strings.NewReader(`{"known":1,"vendor_extra":{"x":true}}`))
 	if r.status != http.StatusOK || r.env.StatusCode != int(ocpi.StatusSuccess) {

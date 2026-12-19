@@ -166,7 +166,7 @@ func (s *Sender) nextLink(p page, nextOffset int) string {
 func (s *Sender) serveList(w http.ResponseWriter, r *http.Request) {
 	p, err := parsePage(r.URL.Query())
 	if err != nil {
-		ocpi.WriteError(w, http.StatusBadRequest, ocpi.StatusInvalidParameters, err.Error())
+		ocpi.WriteStatus(w, ocpi.StatusInvalidParameters, err.Error(), nil)
 		return
 	}
 

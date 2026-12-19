@@ -721,8 +721,15 @@ func TestInvalidCredentialsAre2001(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
 			r := h.do(http.MethodPost, "credentials", h.cfg.OCPI.TokenA, tc.body)
-			if r.status != http.StatusBadRequest || r.env.StatusCode != 2001 {
-				t.Errorf("HTTP %d, status_code %d (%s); want 400, 2001", r.status, r.env.StatusCode, r.env.StatusMessage)
+			// status_codes.asciidoc § Status codes: 400 only "When a message
+			// does not contain a valid JSON string"; to syntactically valid
+			// JSON "an HTTP error status code MUST NOT be returned".
+			wantHTTP := http.StatusOK
+			if tc.name == "not JSON" {
+				wantHTTP = http.StatusBadRequest
+			}
+			if r.status != wantHTTP || r.env.StatusCode != 2001 {
+				t.Errorf("HTTP %d, status_code %d (%s); want %d, 2001", r.status, r.env.StatusCode, r.env.StatusMessage, wantHTTP)
 			}
 			h.noStateFile()
 		})
@@ -746,8 +753,10 @@ func TestStateWriteFailureRegistersNothing(t *testing.T) {
 	h.store.Fail(true)
 
 	r := h.do(http.MethodPost, "credentials", h.cfg.OCPI.TokenA, theirCredentials(tokenB, emsp.versionsURL()))
-	if r.status != http.StatusInternalServerError || r.env.StatusCode != 3000 {
-		t.Errorf("HTTP %d, status_code %d; want 500, 3000", r.status, r.env.StatusCode)
+	// A server error (3xxx) is still an OCPI answer: "an HTTP error status code
+	// MUST NOT be returned" (status_codes.asciidoc § Status codes).
+	if r.status != http.StatusOK || r.env.StatusCode != 3000 {
+		t.Errorf("HTTP %d, status_code %d; want 200, 3000", r.status, r.env.StatusCode)
 	}
 	if r := h.do(http.MethodGet, "versions", h.cfg.OCPI.TokenC, nil); r.status != http.StatusUnauthorized {
 		t.Errorf("TOKEN_C after a failed write: HTTP %d, want 401", r.status)

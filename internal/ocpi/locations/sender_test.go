@@ -358,8 +358,12 @@ func TestMalformedQueryIs2001(t *testing.T) {
 		"?limit=-5",
 	} {
 		env := h.get("/locations"+q, h.cfg.OCPI.TokenC)
-		if env.HTTPStatus != http.StatusBadRequest || env.StatusCode != int(ocpi.StatusInvalidParameters) {
-			t.Errorf("%s: HTTP %d, status_code %d; want 400, 2001", q, env.HTTPStatus, env.StatusCode)
+		// status_codes.asciidoc § Status codes: a request that is valid JSON
+		// (here: has no body), addresses an existing resource and is
+		// authenticated has reached the OCPI layer, so "an HTTP error status
+		// code MUST NOT be returned".
+		if env.HTTPStatus != http.StatusOK || env.StatusCode != int(ocpi.StatusInvalidParameters) {
+			t.Errorf("%s: HTTP %d, status_code %d; want 200, 2001", q, env.HTTPStatus, env.StatusCode)
 		}
 	}
 }
