@@ -311,6 +311,23 @@ func (s *Service) GrantAuthorization(a Authorization, ttl time.Duration) {
 	s.grants = append(kept, &grant{Authorization: a, until: now.Add(ttl)})
 }
 
+// RevokeAuthorization drops the grant GrantAuthorization made for tag on
+// evseUID, for a command that was then refused before it reached the station:
+// its token and authorization_reference must not end up on whatever session
+// the tag starts there later. The station still accepts the tag until the
+// window of the grant ends, which the eMSP vouched for.
+func (s *Service) RevokeAuthorization(tag, evseUID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := s.grants[:0]
+	for _, g := range s.grants {
+		if !strings.EqualFold(g.IDTag, tag) || g.EVSEUID != evseUID {
+			kept = append(kept, g)
+		}
+	}
+	s.grants = kept
+}
+
 // takeGrantLocked finds and uses the grant for a session starting with tag on
 // evseUID. A grant for that EVSE wins over one for any EVSE.
 func (s *Service) takeGrantLocked(tag, evseUID string) (Authorization, bool) {

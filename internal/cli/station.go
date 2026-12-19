@@ -125,7 +125,10 @@ func newStationCommands(opts *options) []*cobra.Command {
 		Short: "Start a charging session on an EVSE",
 		Long: "Asks the station to start a session. It returns once the station has\n" +
 			"accepted; the session itself appears in `cpms status` when the station\n" +
-			"reports it, which may wait for a car to be plugged in.",
+			"reports it, which may wait for a car to be plugged in.\n\n" +
+			"Refused (exit 9), with nothing sent, when the EVSE already has a session or\n" +
+			"when cpms would not accept the tag at the station: a tag it does not know is\n" +
+			"first asked about at the partner, in real time.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return simpleCommand(cmd, opts, socket.OpStart, startTag, "%s remote start accepted\n")

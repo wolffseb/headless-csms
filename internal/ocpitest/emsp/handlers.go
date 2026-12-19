@@ -380,18 +380,35 @@ func (e *EMSP) checkAuthRef(c *check, obj map[string]any, ref string) {
 	}
 	got, _ := obj["authorization_reference"].(string)
 	e.mu.Lock()
-	var want *authRef
-	for i := range e.store.authRefs {
-		r := &e.store.authRefs[i]
-		if strings.EqualFold(r.tokenUID, uid) && strings.EqualFold(r.locationID, loc) && (r.evseUID == "" || strings.EqualFold(r.evseUID, evse)) {
-			want = r
+	// The values the object may carry: the last reference given for this token
+	// and place, skipping those of commands the CPO turned down (a START_SESSION
+	// answered EVSE_OCCUPIED starts no session, so its reference is not
+	// "relevant to this Session"). A command whose result has not arrived yet
+	// may or may not turn out to be one: the reference before it is allowed too.
+	var want []authRef
+	for i := len(e.store.authRefs) - 1; i >= 0; i-- {
+		r := e.store.authRefs[i]
+		if !strings.EqualFold(r.tokenUID, uid) || !strings.EqualFold(r.locationID, loc) || (r.evseUID != "" && !strings.EqualFold(r.evseUID, evse)) {
+			continue
+		}
+		if r.refused() {
+			continue
+		}
+		want = append(want, r)
+		if !r.pending() {
+			break
 		}
 	}
 	e.mu.Unlock()
 	switch {
-	case want != nil && got != want.ref:
-		c.fail(fmt.Sprintf("authorization_reference SHALL be %q, the last one the eMSP gave (%s)", want.ref, want.source), ref, "authorization_reference", got)
-	case want == nil && got != "":
+	case len(want) > 0:
+		for _, r := range want {
+			if got == r.ref {
+				return
+			}
+		}
+		c.fail(fmt.Sprintf("authorization_reference SHALL be %q, the last one the eMSP gave (%s)", want[0].ref, want[0].source), ref, "authorization_reference", got)
+	case got != "":
 		c.fail("authorization_reference is set, but the eMSP gave none for this token at this location", ref, "authorization_reference", got)
 	}
 }

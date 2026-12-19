@@ -808,7 +808,7 @@ func (e *EMSP) SendCommand(ctx context.Context, command string, body map[string]
 		uid, _ := tok["uid"].(string)
 		loc, _ := body["location_id"].(string)
 		evse, _ := body["evse_uid"].(string)
-		e.store.authRefs = append(e.store.authRefs, authRef{tokenUID: uid, locationID: loc, evseUID: evse, ref: ref, source: command, at: time.Now()})
+		e.store.authRefs = append(e.store.authRefs, authRef{tokenUID: uid, locationID: loc, evseUID: evse, ref: ref, source: command, at: time.Now(), cmd: rec})
 	}
 	e.mu.Unlock()
 

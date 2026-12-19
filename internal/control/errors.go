@@ -21,6 +21,7 @@ import (
 //     the connection closed while this one waited, so it was never sent (the
 //     one thing every other error here may not promise);
 //   - ocpp.ErrUnknownEVSE: the EVSE is not in config;
+//   - ErrEVSEBusy, ErrTagNotAccepted: a start that cpms refuses itself;
 //   - ErrChargerRequired, ErrUnknownCharger, ErrChargerMismatch: the charger
 //     a command names, or fails to name, is not usable;
 //   - *ocpp.RPCError: the station answered with a CALLERROR.
@@ -36,6 +37,16 @@ var (
 	ErrShuttingDown = errors.New("shutting down")
 	// ErrNoActiveTransaction means there is no running session to stop.
 	ErrNoActiveTransaction = errors.New("no active transaction")
+	// ErrEVSEBusy means a start was asked for on an EVSE that already has a
+	// session running, so it was not sent. OCPI answers it with the command
+	// result EVSE_OCCUPIED.
+	ErrEVSEBusy = errors.New("a session is already running on the EVSE")
+	// ErrTagNotAccepted means an operator's start (Start, not
+	// StartForPartner) named a tag that cpms would not accept at the station
+	// either: not configured, not reserved, not a pushed token it may take
+	// without asking, and the partner did not allow it in real time. It was
+	// not sent.
+	ErrTagNotAccepted = errors.New("the tag is not accepted")
 	// ErrNoKeyValueConfig means the station's OCPP version has no flat
 	// key/value configuration to change.
 	ErrNoKeyValueConfig = errors.New("this OCPP version has no key/value configuration")

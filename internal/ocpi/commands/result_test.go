@@ -37,6 +37,7 @@ func TestResultFor(t *testing.T) {
 		{"wrapped refusal", fmt.Errorf("context: %w", refused(ocpp.CommandOccupied)), "EVSE_OCCUPIED"},
 		{"the station is silent", ocpp.ErrTimeout, "TIMEOUT"},
 		{"the backstop deadline", context.DeadlineExceeded, "TIMEOUT"},
+		{"a session is running", fmt.Errorf("EVSE-1: %w", control.ErrEVSEBusy), "EVSE_OCCUPIED"},
 		{"unknown reservation", fmt.Errorf("RES-1: %w", control.ErrNoReservation), "UNKNOWN_RESERVATION"},
 		{"EVSE already reserved", fmt.Errorf("EVSE-1: %w", control.ErrAlreadyReserved), "EVSE_OCCUPIED"},
 		{"CALLERROR: not implemented", &ocpp.RPCError{Code: ocpp.ErrNotImplemented}, "NOT_SUPPORTED"},

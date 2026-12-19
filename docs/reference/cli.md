@@ -70,7 +70,7 @@ Stable, so scripts can branch on them.
 | 6 | The station is faulted or unavailable |
 | 7 | The station did not answer within `charger.call_timeout` |
 | 8 | Unlock failed, or the station does not support the command |
-| 9 | Refused by cpms before sending: already reserved, no reservation to cancel, nothing to stop, a `tx` limit with no session (without `--force`), shutting down, nothing registered |
+| 9 | Refused by cpms before sending: already reserved, no reservation to cancel, nothing to stop, a session already running on the EVSE (`start`), a tag cpms would not accept (`start --tag`), a `tx` limit with no session (without `--force`), shutting down, nothing registered |
 | 10 | `probe`: the station reported that it lacks a capability cpms requires |
 | 11 | `limit` / `profile`: the station does not support this charging profile or request |
 | 12 | The command was **not sent**: the station stayed busy with an earlier command for the whole of `charger.call_timeout`. Nothing happened, so repeating it is safe |
@@ -236,6 +236,22 @@ accepts. The session shows up in `status` when the station reports it.
 |---|---|---|
 | `--evse` | the only EVSE | |
 | `--tag` | `auth.default_id_tag` | The RFID tag to start with. |
+
+Two things are refused before anything is sent (exit 9):
+
+- **A session is already running on the EVSE.** Stop it first (`cpms stop`). A session cpms still
+  holds while the station reports the connector `AVAILABLE` (the station restarted as new) does
+  not count: the start is sent, and the new transaction ends the old one.
+- **A tag cpms would not accept at the station.** The station asks cpms `Authorize` or
+  `StartTransaction` for the tag and would be told no. A tag in `auth`, the tag of a reservation,
+  and a token the partner pushed that may be taken without asking are accepted. For any other tag
+  `start` asks the partner for a [real-time authorization](../guides/ocpi-tokens.md#real-time-authorization),
+  as the station's own request would, so a card the partner allows is not refused (the answer
+  holds for two minutes, which covers the station's request); with no partner, or if the partner
+  says no or cannot be reached, the start is refused with nothing sent.
+
+The OCPI `START_SESSION` command is not held to the tag check: the partner vouches for its own
+token. An occupied EVSE gets the result `EVSE_OCCUPIED`.
 
 ### `cpms stop`
 

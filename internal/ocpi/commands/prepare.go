@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -257,7 +258,13 @@ func (r *Receiver) startSession(b *body) (*plan, *refusal) {
 			IDTag: b.Token.UID, Token: b.Token.cdrToken(), Method: core.AuthCommand,
 			Reference: b.AuthorizationReference, EVSEUID: e.UID,
 		}, core.TagGrantWindow)
-		return r.opts.Control.Start(ctx, e.UID, b.Token.UID)
+		err := r.opts.Control.StartForPartner(ctx, e.UID, b.Token.UID)
+		if errors.Is(err, control.ErrEVSEBusy) {
+			// Nothing was sent, so no session follows from this command: its
+			// reference must not go to the one the tag starts there later.
+			r.opts.Core.RevokeAuthorization(b.Token.UID, e.UID)
+		}
+		return err
 	}}, nil
 }
 
