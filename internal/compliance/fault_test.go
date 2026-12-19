@@ -83,30 +83,22 @@ func TestScenarioFaultBrokenSession(t *testing.T) {
 	}
 }
 
-// Scenario: a duplicate Session message. mod_sessions.asciidoc § PUT Method:
-// "When a PUT request is received for an existing Session object ... SHALL
-// replace the existing object", so a repeated PUT is harmless; the mock
-// records it as the duplicate it is. The same for the next message, a PATCH,
-// which a careless receiver would apply twice.
-func TestScenarioFaultDuplicateSession(t *testing.T) {
+// Scenario: a duplicate Session PUT. mod_sessions.asciidoc § PUT Method: "When
+// a PUT request is received for an existing Session object ... The newly
+// received Session object SHALL replace the existing object", so repeating the
+// PUT changes nothing; the mock records it as the duplicate it is, and nothing
+// else.
+func TestScenarioFaultDuplicateSessionPut(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, withTariff)
 	m := r.emsp
-	r.mustCLI("fault", "arm", "duplicate", "--module", "sessions", "--count", "2")
+	r.mustCLI("fault", "arm", "duplicate", "--module", "sessions")
 	id := r.chargeAndStop("ref-FAULT-2")
 	m.WaitForCDR(t, 15*time.Second, func(emsp.CDRRecord) bool { return true })
 
-	got := takeKind(m, emsp.Duplicate, emsp.ModSessions)
-	if len(got) != 2 {
-		t.Fatalf("%d duplicate violations, want 2 (the PUT and the first PATCH): %v", len(got), got)
-	}
-	if !strings.HasPrefix(got[0].Call, "PUT ") || !strings.HasPrefix(got[1].Call, "PATCH ") {
-		t.Errorf("duplicates are %q and %q, want the PUT and then the PATCH", got[0].Call, got[1].Call)
-	}
-	for _, v := range got {
-		if v.Direction != emsp.DirRequest {
-			t.Errorf("%s: want a duplicate request", v)
-		}
+	v := requireOneViolation(t, "duplicate session PUT", takeKind(m, emsp.Duplicate, emsp.ModSessions), "")
+	if v.Direction != emsp.DirRequest || !strings.HasPrefix(v.Call, "PUT ") || !strings.HasSuffix(v.Call, "/sessions/"+cpoCountry+"/"+cpoParty+"/"+id) {
+		t.Errorf("violation = %s, want the repeated PUT of session %s", v, id)
 	}
 	for _, s := range m.Sessions() {
 		if s.ID == id && s.Status() != "COMPLETED" {
@@ -115,8 +107,64 @@ func TestScenarioFaultDuplicateSession(t *testing.T) {
 	}
 }
 
+// Scenario: a duplicate Session PATCH, which is not harmless.
+// mod_sessions.asciidoc § PATCH Method: a PATCH with charging_periods "SHALL be
+// processed as a request to add all the ChargingPeriod objects to the existing
+// Session". A receiver that applies the repeated PATCH adds the period twice,
+// and the Session it then holds is wrong: periods that do not start in order,
+// and, at the end, more ENERGY than kwh. That is what the fault switch is for:
+// the mock applies the PATCH like a naive receiver, records the duplicate, and
+// records what it did to its Session. The scenario takes exactly those.
+func TestScenarioFaultDuplicateSessionPatch(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, withTariff)
+	m := r.emsp
+	r.register()
+	r.connectCharger(meterEvery)
+	_, resp, err := m.SendCommand(ctx(t), "START_SESSION", map[string]any{
+		"token": m.Token("NL-ABC-C0001", "RFID"), "location_id": locationID, "evse_uid": evseUID(1),
+		"authorization_reference": "ref-FAULT-6",
+	})
+	if err != nil || resp.StatusCode != 1000 {
+		t.Fatalf("START_SESSION: %v %+v", err, resp)
+	}
+	// The PUT is in; the next message of the session is its first PATCH.
+	m.WaitForSession(t, 15*time.Second, func(s emsp.SessionRecord) bool { return s.Status() == "ACTIVE" })
+	r.mustCLI("fault", "arm", "duplicate", "--module", "sessions")
+	m.WaitFor(t, "the duplicate PATCH", 20*time.Second, func() bool {
+		for _, v := range m.Violations() {
+			if v.Kind == emsp.Duplicate && strings.HasPrefix(v.Call, "PATCH ") {
+				return true
+			}
+		}
+		return false
+	})
+	v := requireOneViolation(t, "duplicate session PATCH", takeKind(m, emsp.Duplicate, emsp.ModSessions), "")
+	if v.Direction != emsp.DirRequest {
+		t.Errorf("violation = %s", v)
+	}
+	// What applying it did to the mock's Session: two violations of the object, which no
+	// other fault in this run explains.
+	r.mustCLI("stop", "--evse", evseUID(1))
+	m.WaitForSession(t, 15*time.Second, func(s emsp.SessionRecord) bool { return s.Status() == "COMPLETED" })
+	effects := takeKind(m, emsp.Broken, emsp.ModSessions)
+	if len(effects) == 0 {
+		t.Fatal("applying the repeated PATCH left the Session valid: the period was not added twice")
+	}
+	for _, e := range effects {
+		t.Logf("effect of the doubled period: %s", e)
+		if !strings.Contains(e.String(), "charging_periods") && !strings.Contains(e.String(), "kwh") {
+			t.Errorf("violation %s is not an effect of the doubled period", e)
+		}
+	}
+	m.WaitForCDR(t, 15*time.Second, func(emsp.CDRRecord) bool { return true })
+	// The CDR carries the real totals; the mock compares it with its own, doubled,
+	// Session: those are the same effect, not another fault.
+	takeKind(m, emsp.Broken, emsp.ModCDRs)
+}
+
 // Scenario: a broken CDR. mod_cdrs.asciidoc § CDR Object: total_energy is a
-// number, cardinality 1. cpms POSTs the CDR with total_energy as a string, the
+// number (types.asciidoc § number type), cardinality 1. cpms POSTs the CDR with total_energy as a string, the
 // mock refuses it (2001) and keeps it as a rejected one, and the real CDR,
 // which follows at once, is taken: the bill is not lost.
 func TestScenarioFaultBrokenCDR(t *testing.T) {
@@ -128,12 +176,12 @@ func TestScenarioFaultBrokenCDR(t *testing.T) {
 	cdr := m.WaitForCDR(t, 15*time.Second, func(emsp.CDRRecord) bool { return true })
 
 	got := takeKind(m, emsp.Broken, emsp.ModCDRs)
-	if len(got) == 0 {
-		t.Fatal("no broken CDR violation")
+	if len(got) != 1 {
+		t.Fatalf("%d broken CDR violations, want exactly 1: %v", len(got), got)
 	}
 	for _, v := range got {
-		if v.Direction != emsp.DirRequest || !strings.Contains(v.String(), "total_energy") || !strings.Contains(v.Ref, "mod_cdrs.asciidoc") {
-			t.Errorf("violation %s: want a broken CDR request about total_energy citing mod_cdrs.asciidoc", v)
+		if v.Direction != emsp.DirRequest || !strings.Contains(v.String(), "total_energy") || v.Path != "total_energy" || !strings.Contains(v.Ref, "types.asciidoc") {
+			t.Errorf("violation %s: want a broken CDR request about total_energy citing types.asciidoc", v)
 		}
 	}
 	if n := len(m.RejectedCDRs()); n != 1 {
@@ -162,7 +210,7 @@ func TestScenarioFaultDuplicateCDR(t *testing.T) {
 	r.mustCLI("fault", "arm", "duplicate", "--module", "cdrs")
 	r.chargeAndStop("ref-FAULT-4")
 	m.WaitForCDR(t, 15*time.Second, func(emsp.CDRRecord) bool { return true })
-	m.WaitFor(t, "the duplicate CDR", 15*time.Second, func() bool { return m.Received(emsp.ModCDRs, http.MethodPost) >= 2 })
+	m.WaitFor(t, "the duplicate CDR", 15*time.Second, func() bool { return len(m.Violations()) > 0 })
 
 	v := requireOneViolation(t, "duplicate CDR", takeKind(m, emsp.Duplicate, emsp.ModCDRs), "")
 	if v.Direction != emsp.DirRequest || !strings.HasPrefix(v.Call, "POST ") {

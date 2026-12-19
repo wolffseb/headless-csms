@@ -164,9 +164,14 @@ func cdrCostMatchesTariffs(c *Checker, m map[string]any) {
 		return
 	}
 	tariff, _ := tariffs[0].(map[string]any)
-	energy, _ := NumberValue(m["total_energy"])
-	hours, _ := NumberValue(m["total_time"])
-	parking, _ := NumberValue(m["total_parking_time"])
+	// A total that is not a number is a problem of its own, reported where it
+	// is; a cost computed from it would only report that problem a second time.
+	energy, okE := NumberValue(m["total_energy"])
+	hours, okH := NumberValue(m["total_time"])
+	parking, okP := NumberValue(m["total_parking_time"])
+	if _, given := m["total_parking_time"]; !okE || !okH || (given && !okP) {
+		return
+	}
 	want, priced, why := TariffCost(tariff, energy, hours, parking)
 	if !priced {
 		c.Notef("total_cost", "total_cost not verified: %s", why)
