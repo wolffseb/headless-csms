@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -228,16 +229,31 @@ func (h *Handler) meterValues(cpID string, payload json.RawMessage) (any, *ocpp.
 		return nil, rpcErr
 	}
 
-	reading, skipped := meterReading(req.MeterValue, h.now())
-	for _, why := range skipped {
-		h.log.Warn("skipping a meter value cpms cannot read",
-			"charge_point", cpID, "connector_id", req.ConnectorID, "value", why)
-	}
 	var txID string
 	if req.TransactionID != nil {
 		txID = strconv.Itoa(*req.TransactionID)
 	}
-	h.core.RecordMeterValues(cpID, req.ConnectorID, txID, reading)
+	// meterValue is a list: a station that was offline may batch what it
+	// sampled. Each entry is a reading with its own time, which closes a
+	// charging period of its own, so every one is recorded, oldest first (the
+	// specification does not order them, and a period starts where the
+	// previous one ended).
+	values := slices.Clone(req.MeterValue)
+	now := h.now()
+	slices.SortStableFunc(values, func(a, b MeterValue) int {
+		return parseTime(a.Timestamp, now).Compare(parseTime(b.Timestamp, now))
+	})
+	if len(values) == 0 {
+		values = []MeterValue{{}}
+	}
+	for _, mv := range values {
+		reading, skipped := meterReading([]MeterValue{mv}, now)
+		for _, why := range skipped {
+			h.log.Warn("skipping a meter value cpms cannot read",
+				"charge_point", cpID, "connector_id", req.ConnectorID, "value", why)
+		}
+		h.core.RecordMeterValues(cpID, req.ConnectorID, txID, reading)
+	}
 	return emptyConf{}, nil
 }
 
