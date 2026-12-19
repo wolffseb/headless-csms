@@ -438,6 +438,55 @@ func TestRealTimeAuthorization(t *testing.T) {
 	expectViolations(t, m, "the eMSP gave none")
 }
 
+// A START_SESSION the CPO turned down (EVSE_OCCUPIED) starts no session, so its
+// authorization_reference is not "relevant to this Session"
+// (mod_sessions.asciidoc, Session object, authorization_reference): the
+// running session keeps the reference of the command that started it. While the
+// result is still on its way either value may be right.
+func TestARefusedCommandsReferenceIsNotTheSessions(t *testing.T) {
+	t.Parallel()
+	m, _ := newRegistered(t)
+	token := m.Token("04A1B2C3D4", "RFID")
+	start := func(ref string) string {
+		id, resp, err := m.SendCommand(context.Background(), "START_SESSION", map[string]any{
+			"location_id": "SITE-01", "evse_uid": "EVSE-1", "token": token, "authorization_reference": ref})
+		if err != nil || resp.Object()["result"] != "ACCEPTED" {
+			t.Fatalf("SendCommand: %v %+v", err, resp)
+		}
+		return id
+	}
+	put := func(ref string) {
+		s := session("S1", "ACTIVE", "2026-01-01T10:00:00Z")
+		s["authorization_reference"] = ref
+		send(t, m, cpoRequest{method: http.MethodPut, path: "/2.3.0/sessions/DE/EXA/S1", body: s})
+	}
+
+	first := start("ref-A")
+	send(t, m, cpoRequest{method: http.MethodPost, path: "/2.3.0/commands/START_SESSION/" + first, body: map[string]any{"result": "ACCEPTED"}})
+	second := start("ref-B")
+
+	// Pending: both are allowed.
+	put("ref-A")
+	put("ref-B")
+	m.RequireNoViolations(t)
+
+	send(t, m, cpoRequest{method: http.MethodPost, path: "/2.3.0/commands/START_SESSION/" + second, body: map[string]any{"result": "EVSE_OCCUPIED"}})
+	put("ref-A")
+	m.RequireNoViolations(t)
+	put("ref-B")
+	expectViolations(t, m, `authorization_reference SHALL be "ref-A"`)
+
+	// TIMEOUT says nothing about whether the station did it (a reservation
+	// answered too late is held all the same): either reference may be right.
+	third := start("ref-C")
+	send(t, m, cpoRequest{method: http.MethodPost, path: "/2.3.0/commands/START_SESSION/" + third, body: map[string]any{"result": "TIMEOUT"}})
+	put("ref-C")
+	put("ref-A")
+	m.RequireNoViolations(t)
+	put("ref-B")
+	expectViolations(t, m, `authorization_reference SHALL be "ref-C"`)
+}
+
 func TestCommandResults(t *testing.T) {
 	t.Parallel()
 	m, _ := newRegistered(t)

@@ -84,6 +84,46 @@ type AuthRequest struct {
 type authRef struct {
 	tokenUID, locationID, evseUID, ref, source string
 	at                                         time.Time
+	// cmd is the command that gave it, nil for a real-time authorization.
+	cmd *CommandRecord
+}
+
+// refused reports whether the command the reference came with did not take
+// effect: the CPO's response was not ACCEPTED, or its first result says the
+// station did not do it (REJECTED, EVSE_OCCUPIED, ...). The reference then
+// belongs to no Session ("relevant to this Session", mod_sessions.asciidoc,
+// Session object, authorization_reference). Call with the mock's lock held.
+func (a authRef) refused() bool {
+	if a.cmd == nil {
+		return false
+	}
+	if a.cmd.Response != nil && a.cmd.Response["result"] != "ACCEPTED" {
+		return true
+	}
+	if len(a.cmd.Results) == 0 {
+		return false
+	}
+	switch a.cmd.Results[0]["result"] {
+	case "ACCEPTED", "TIMEOUT", "FAILED":
+		// TIMEOUT and FAILED say nothing about whether the station did it.
+		return false
+	}
+	return true
+}
+
+// pending reports whether it is not known whether the command took effect: its
+// result has not arrived, or it was TIMEOUT or FAILED (a reservation the
+// station answered too late is held all the same). Either this reference or
+// the one before it may then be the Session's. Call with the mock's lock held.
+func (a authRef) pending() bool {
+	if a.cmd == nil {
+		return false
+	}
+	if len(a.cmd.Results) == 0 {
+		return true
+	}
+	r := a.cmd.Results[0]["result"]
+	return r == "TIMEOUT" || r == "FAILED"
 }
 
 type store struct {

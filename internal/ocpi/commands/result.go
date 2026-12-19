@@ -75,7 +75,7 @@ func ResultFor(err error) (Result, string) {
 		return ResultTimeout, msg
 	case errors.Is(err, control.ErrNoReservation):
 		return ResultUnknownReservation, msg
-	case errors.Is(err, control.ErrAlreadyReserved):
+	case errors.Is(err, control.ErrAlreadyReserved), errors.Is(err, control.ErrEVSEBusy):
 		return ResultEVSEOccupied, msg
 	case errors.As(err, &rpc) && (rpc.Code == ocpp.ErrNotImplemented || rpc.Code == ocpp.ErrNotSupported):
 		return ResultNotSupported, msg

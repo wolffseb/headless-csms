@@ -490,13 +490,51 @@ func (s *Service) settled(ctx context.Context, evseUID string) error {
 // tag means auth.default_id_tag. It returns once the station has accepted the
 // request. The session itself is reported separately, when the station sends
 // it, and shows up in core.
+//
+// This is the operator's start (the CLI, the terminal). It refuses, without
+// sending anything, an EVSE that already has a session (ErrEVSEBusy) and a tag
+// the station would be told no about (ErrTagNotAccepted). "Accepted" is
+// whatever core.AuthorizeTag says, which is what the station's own Authorize
+// or StartTransaction will be answered with: a configured tag, a reserved
+// one, a pushed token that may be taken from the whitelist, or, for any other
+// tag, the partner's real-time authorization. That is asked here, so a card the
+// partner would allow is never refused, and an ALLOWED answer holds for
+// core.RealTimeGrantWindow, which covers the station's own request that follows.
 func (s *Service) Start(ctx context.Context, evseUID, idTag string) error {
+	return s.start(ctx, evseUID, idTag, true)
+}
+
+// StartForPartner is Start for a START_SESSION the OCPI partner sent. The
+// token is the partner's, and the specification has the CPO trust it: "the
+// CPO SHALL NOT check the validity of the Token provided before sending the
+// request to the Charge Point" (mod_commands.asciidoc, StartSession object).
+// So only the busy EVSE is refused here, never the tag.
+func (s *Service) StartForPartner(ctx context.Context, evseUID, idTag string) error {
+	return s.start(ctx, evseUID, idTag, false)
+}
+
+func (s *Service) start(ctx context.Context, evseUID, idTag string, checkTag bool) error {
 	if err := s.checkEVSE(evseUID); err != nil {
 		return err
 	}
 	cp, err := s.chargePoint(evseUID, "")
 	if err != nil {
 		return err
+	}
+	if txs := s.busyWith(evseUID); len(txs) > 0 {
+		ids := make([]string, len(txs))
+		for i, tx := range txs {
+			ids[i] = tx.ID
+		}
+		sort.Strings(ids)
+		return fmt.Errorf("%s: transaction %s: %w; stop it first", evseUID, strings.Join(ids, ", "), ErrEVSEBusy)
+	}
+	tag := s.tagOrDefault(idTag)
+	if checkTag {
+		e, _ := s.cfg.EVSEByUID(evseUID) // checkEVSE found it
+		if ok, _ := s.core.AuthorizeTag(ctx, s.cfg.ChargerOf(e), e.OCPPConnectorID, tag); !ok {
+			return fmt.Errorf("%s: tag %q: %w by cpms (not configured, not reserved, and not allowed by the partner); nothing was sent", evseUID, tag, ErrTagNotAccepted)
+		}
 	}
 	remoteStartID, err := s.core.NextRemoteStartID()
 	if err != nil {
@@ -506,7 +544,7 @@ func (s *Service) Start(ctx context.Context, evseUID, idTag string) error {
 	res, err := cp.RemoteStart(ctx, ocpp.RemoteStartRequest{
 		RemoteStartID: remoteStartID,
 		EVSEUID:       evseUID,
-		IDTag:         s.tagOrDefault(idTag),
+		IDTag:         tag,
 	})
 	if err != nil {
 		return err
@@ -515,6 +553,21 @@ func (s *Service) Start(ctx context.Context, evseUID, idTag string) error {
 		return refused(OpStart, evseUID, res)
 	}
 	return nil
+}
+
+// busyWith is the sessions that keep an EVSE from starting another: those core
+// holds as active, unless the station itself reports the connector AVAILABLE.
+// A station that restarted as new, or lost a StopTransaction, leaves a session
+// in core that is not running; refusing every start until someone stops it
+// would be wrong (and `cpms stop` cannot end it: the station does not know it).
+// The new transaction ends the stale one when it starts (#73), so the start is
+// sent.
+func (s *Service) busyWith(evseUID string) []core.Transaction {
+	txs := s.core.ActiveTransactions(evseUID)
+	if st, ok := s.core.EVSEStatus(evseUID); ok && st == core.StatusAvailable {
+		return nil
+	}
+	return txs
 }
 
 // Stop asks the station to end the session running on an EVSE. txID names

@@ -64,7 +64,7 @@ const responseTimeoutSlack = 5 * time.Second
 type Controller interface {
 	Reserve(ctx context.Context, p control.ReserveParams) (core.Reservation, error)
 	CancelForPartner(ctx context.Context, evseUID string, reservationID int) error
-	Start(ctx context.Context, evseUID, idTag string) error
+	StartForPartner(ctx context.Context, evseUID, idTag string) error
 	Stop(ctx context.Context, evseUID, txID string) error
 	Unlock(ctx context.Context, evseUID string) error
 }
@@ -79,6 +79,9 @@ type Core interface {
 	// while, and hands the token and authorization_reference to the session
 	// that follows.
 	GrantAuthorization(a core.Authorization, ttl time.Duration)
+	// RevokeAuthorization takes the grant back when the command was refused
+	// before it reached the station.
+	RevokeAuthorization(tag, evseUID string)
 	// Session is how STOP_SESSION finds the session by its OCPI id.
 	Session(id string) (core.Session, bool)
 }

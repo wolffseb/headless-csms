@@ -520,7 +520,9 @@ func classify(err error) *Error {
 	case errors.Is(err, control.ErrAlreadyReserved),
 		errors.Is(err, control.ErrShuttingDown),
 		errors.Is(err, control.ErrNoReservation),
-		errors.Is(err, control.ErrNoActiveTransaction):
+		errors.Is(err, control.ErrNoActiveTransaction),
+		errors.Is(err, control.ErrEVSEBusy),
+		errors.Is(err, control.ErrTagNotAccepted):
 		e.Code = CodeRefused
 	case errors.Is(err, ocpp.ErrUnknownEVSE),
 		errors.Is(err, control.ErrChargerRequired),
