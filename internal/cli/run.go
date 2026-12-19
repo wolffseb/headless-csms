@@ -22,6 +22,7 @@ import (
 	"github.com/wolffseb/cli-cpms/internal/ocpi/locations"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/push"
 	ocpisessions "github.com/wolffseb/cli-cpms/internal/ocpi/sessions"
+	ocpitokens "github.com/wolffseb/cli-cpms/internal/ocpi/tokens"
 	"github.com/wolffseb/cli-cpms/internal/ocpp"
 	"github.com/wolffseb/cli-cpms/internal/ocpp/csms"
 	"github.com/wolffseb/cli-cpms/internal/ocpp/ocppj"
@@ -187,7 +188,17 @@ func run(cmd *cobra.Command, cfg *config.Config, statePath, socketPath string, l
 		_ = server.Shutdown(shutdownCtx)
 		return err
 	}
-	ocpiServer, err := startOCPI(ocpiDeps{Config: cfg, Core: svc, Log: logger, Credentials: registrar, Commands: cmdReceiver})
+	tokensReceiver, err := ocpitokens.New(ocpitokens.Options{Config: cfg, Core: svc, Partner: registrar, Log: logger})
+	if err != nil {
+		commands.Close()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+		defer cancel()
+		_ = server.Shutdown(shutdownCtx)
+		return err
+	}
+	ocpiServer, err := startOCPI(ocpiDeps{
+		Config: cfg, Core: svc, Log: logger, Credentials: registrar, Commands: cmdReceiver, Tokens: tokensReceiver,
+	})
 	if err != nil {
 		commands.Close()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
@@ -346,6 +357,8 @@ type ocpiDeps struct {
 	Credentials *credentials.Registrar
 	// Commands is the Commands module, which acts through control.
 	Commands *ocpicommands.Receiver
+	// Tokens is the Tokens receiver, which the partner pushes its tokens to.
+	Tokens *ocpitokens.Receiver
 }
 
 // startOCPI serves OCPI on server.ocpi_bind under the path of
@@ -372,6 +385,10 @@ func startOCPI(d ocpiDeps) (*ocpi.Server, error) {
 		return nil, err
 	}
 	if err := s.Register(sender.Module()); err != nil {
+		return nil, err
+	}
+	// Tokens: the partner pushes the cards it wants us to know.
+	if err := d.Tokens.Mount(s); err != nil {
 		return nil, err
 	}
 	// Commands too needs module access. It is mounted last so that nothing

@@ -86,6 +86,13 @@ func WriteOK(w http.ResponseWriter, data any) {
 	})
 }
 
+// WriteCreated answers HTTP 201 with a success envelope and no data: the
+// object a client owns was created by its PUT ("HTTP 201 - Created when the
+// object has been newly created in the server system", status_codes.asciidoc).
+func WriteCreated(w http.ResponseWriter) {
+	writeEnvelope(w, http.StatusCreated, Response{StatusCode: StatusSuccess, StatusMessage: "Created"})
+}
+
 // ParseDateTime reads an OCPI DateTime. OCPI writes UTC with or without a
 // "Z" (no zone means UTC) and allows fractional seconds; an explicit offset
 // is not OCPI but is unambiguous, so it is accepted too.

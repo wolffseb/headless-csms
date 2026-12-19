@@ -2,6 +2,7 @@ package state
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -99,7 +100,7 @@ func TestEmptyListsAreWrittenAsArrays(t *testing.T) {
 	}
 
 	data := readFile(t, path)
-	for _, want := range []string{`"reservations": []`, `"transactions": []`, `"charging_profiles": []`, `"version": 4`} {
+	for _, want := range []string{`"reservations": []`, `"transactions": []`, `"charging_profiles": []`, `"version": 5`} {
 		if !strings.Contains(data, want) {
 			t.Errorf("file does not contain %s:\n%s", want, data)
 		}
@@ -258,7 +259,7 @@ func TestOpenRefusesANewerVersion(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "state.json")
-	const newer = `{"version": 5}`
+	newer := fmt.Sprintf(`{"version": %d}`, Version+1)
 	writeFile(t, path, newer)
 
 	_, err := Open(path)
@@ -403,6 +404,13 @@ func full(at time.Time) State {
 				Dimensions: []SessionDimension{{Type: "ENERGY", Volume: 1.5}}}},
 			LastUpdated: at.Add(time.Hour), BoundaryAt: at.Add(30 * time.Minute), BoundaryWh: 1500,
 		}},
+		Tokens: []Token{{
+			CountryCode: "NL", PartyID: "ABC", UID: "04A1B2C3D4", Type: "RFID", ContractID: "NL-ABC-C00001-X",
+			VisualNumber: "NL-ABC-0001", Issuer: "Example eMSP", GroupID: "GRP-1", Valid: true, Whitelist: "ALWAYS",
+			Language: "nl", DefaultProfileType: "GREEN",
+			EnergyContract: &EnergyContract{SupplierName: "Example Energy", ContractID: "E-1"},
+			LastUpdated:    at.Add(-time.Hour),
+		}},
 		NextChargingProfileID: 8,
 		ChargingProfiles: []ChargingProfile{{
 			ID:            7,
@@ -528,7 +536,7 @@ func TestOpenMigratesVersion1(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := readFile(t, path)
-	for _, want := range []string{`"version": 4`, `"charging_profiles": []`, `"next_charging_profile_id": 3`, `"next_reservation_id": 4`} {
+	for _, want := range []string{`"version": 5`, `"charging_profiles": []`, `"next_charging_profile_id": 3`, `"next_reservation_id": 4`} {
 		if !strings.Contains(data, want) {
 			t.Errorf("migrated file lacks %s:\n%s", want, data)
 		}
@@ -537,7 +545,7 @@ func TestOpenMigratesVersion1(t *testing.T) {
 
 // A version 2 file has no reservations[].response_registration, which decodes
 // as the zero time; it keeps its reservations, and the next write is
-// version 4.
+// version 5.
 func TestOpenMigratesVersion2(t *testing.T) {
 	t.Parallel()
 
@@ -557,8 +565,8 @@ func TestOpenMigratesVersion2(t *testing.T) {
 `)
 	s := mustOpen(t, path)
 	st := s.Get()
-	if st.Version != 4 || Version != 4 {
-		t.Errorf("version = %d (const %d), want 4", st.Version, Version)
+	if st.Version != 5 || Version != 5 {
+		t.Errorf("version = %d (const %d), want 5", st.Version, Version)
 	}
 	if len(st.Reservations) != 1 || st.Reservations[0].ID != 3 ||
 		st.Reservations[0].ResponseURL != "https://emsp.example/result/r1" ||
@@ -571,7 +579,7 @@ func TestOpenMigratesVersion2(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := readFile(t, path)
-	for _, want := range []string{`"version": 4`, `"response_registration": "2030-01-01T00:00:00Z"`, `"next_charging_profile_id": 5`} {
+	for _, want := range []string{`"version": 5`, `"response_registration": "2030-01-01T00:00:00Z"`, `"next_charging_profile_id": 5`} {
 		if !strings.Contains(data, want) {
 			t.Errorf("migrated file lacks %s:\n%s", want, data)
 		}
@@ -581,7 +589,7 @@ func TestOpenMigratesVersion2(t *testing.T) {
 	}
 }
 
-// A version 1 file still opens and is written as version 4.
+// A version 1 file still opens and is written as version 5.
 func TestOpenWritesVersion1AsCurrent(t *testing.T) {
 	t.Parallel()
 
@@ -591,14 +599,14 @@ func TestOpenWritesVersion1AsCurrent(t *testing.T) {
 	if err := s.Update(func(st *State) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if data := readFile(t, path); !strings.Contains(data, `"version": 4`) {
-		t.Errorf("version 1 file rewritten without version 4:\n%s", data)
+	if data := readFile(t, path); !strings.Contains(data, `"version": 5`) {
+		t.Errorf("version 1 file rewritten without version 5:\n%s", data)
 	}
 }
 
 // A version 3 file has no sessions and no reservation token: it keeps
 // everything it had, reads as an empty session history, and is written as
-// version 4 with the new fields once they are used.
+// version 5 with the new fields once they are used.
 func TestOpenMigratesVersion3(t *testing.T) {
 	t.Parallel()
 
@@ -618,7 +626,7 @@ func TestOpenMigratesVersion3(t *testing.T) {
 `)
 	s := mustOpen(t, path)
 	st := s.Get()
-	if st.Version != 4 || st.Sessions == nil || len(st.Sessions) != 0 {
+	if st.Version != 5 || st.Sessions == nil || len(st.Sessions) != 0 {
 		t.Errorf("version 3 file read as version %d, sessions %v", st.Version, st.Sessions)
 	}
 	if len(st.Reservations) != 1 || st.Reservations[0].Token != nil || st.Reservations[0].AuthorizationReference != "" ||
@@ -639,7 +647,7 @@ func TestOpenMigratesVersion3(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"version": 4`, `"authorization_reference": "ref-1"`, `"contract_id": "NL-ABC-C1"`, `"volume": 1.5`} {
+	for _, want := range []string{`"version": 5`, `"authorization_reference": "ref-1"`, `"contract_id": "NL-ABC-C1"`, `"volume": 1.5`} {
 		if data := readFile(t, path); !strings.Contains(data, want) {
 			t.Errorf("migrated file lacks %s:\n%s", want, data)
 		}

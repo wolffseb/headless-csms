@@ -355,7 +355,8 @@ func (s *Service) currency() string {
 //  2. a START_SESSION or real-time authorization (GrantAuthorization) for the
 //     tag, on this EVSE, still within its window: its token (if it named
 //     one), its reference (if it gave one), its method;
-//  3. otherwise, when neither named a token, the TokenResolver for the tag.
+//  3. otherwise, when neither named a token, the token the eMSP pushed for the
+//     tag (Tokens module), with AuthWhitelist; and then the TokenResolver.
 //
 // With no token from any of them the session has none (see Session.Token),
 // and its method is AuthWhitelist: cpms let the tag in on its own list.
@@ -390,6 +391,15 @@ func (s *Service) startSessionLocked(cp *chargePointState, tx *Transaction, res 
 			se.AuthorizationReference = a.Reference
 		}
 		se.AuthMethod = a.Method
+	}
+	if se.Token == nil {
+		// A token the eMSP pushed: the session started on its whitelist, or
+		// on a tag cpms accepted for another reason that happens to be one
+		// of the eMSP's cards. Either way cpms asked nobody.
+		if t, ok := s.rfidTokenLocked(tx.IDTag); ok {
+			c := t.CdrToken()
+			se.Token, se.AuthMethod = &c, AuthWhitelist
+		}
 	}
 	if se.Token == nil && s.resolver != nil {
 		if t, method, ok := s.resolver(tx.IDTag); ok {

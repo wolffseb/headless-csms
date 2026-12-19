@@ -8,7 +8,7 @@ import (
 )
 
 // persist writes the parts of the domain state that must survive a restart:
-// active reservations, active transactions, the OCPI sessions, the charging
+// active reservations, active transactions, the OCPI sessions and tokens, the charging
 // profile records and the id counters. Everything
 // else in the store (the OCPI registration) is left as it is.
 //
@@ -29,6 +29,7 @@ func (s *Service) persist() error {
 	nextReservation, nextTransaction, nextRemoteStart := s.nextReservationID, s.nextTransactionID, s.nextRemoteStartID
 	nextProfile := s.nextChargingProfileID
 	sessions := s.persistableSessionsLocked()
+	tokens := s.persistableTokensLocked()
 	profiles := make([]state.ChargingProfile, 0, len(s.profiles))
 	for _, p := range s.profiles {
 		profiles = append(profiles, profileToState(p))
@@ -45,6 +46,7 @@ func (s *Service) persist() error {
 		st.NextChargingProfileID = nextProfile
 		st.ChargingProfiles = profiles
 		st.Sessions = sessions
+		st.Tokens = tokens
 		return nil
 	})
 }
@@ -158,6 +160,9 @@ func (s *Service) loadLocked(st state.State) (dropped bool) {
 	}
 
 	if s.loadSessionsLocked(st, restored) {
+		dropped = true
+	}
+	if s.loadTokensLocked(st) {
 		dropped = true
 	}
 

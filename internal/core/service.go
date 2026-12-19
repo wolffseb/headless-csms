@@ -211,6 +211,9 @@ type Service struct {
 	sessions    map[string]*Session
 	sessionByTx map[string]string
 	sessionSeq  uint64
+	// tokens are the OCPI tokens the partner pushed (see tokens.go).
+	tokens   map[TokenKey]*Token
+	tokenSeq uint64
 	// grants are the eMSP authorizations waiting for their session, and
 	// resolver names the token of a tag nobody vouched for. In memory only.
 	grants   []*grant
@@ -292,6 +295,7 @@ func New(cfg *config.Config, opts ...Option) *Service {
 		tagGrants:         make(map[string]time.Time),
 		sessions:          make(map[string]*Session),
 		sessionByTx:       make(map[string]string),
+		tokens:            make(map[TokenKey]*Token),
 		nextReservationID: 1,
 		nextTransactionID: 1,
 		nextRemoteStartID: 1,
