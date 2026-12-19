@@ -57,6 +57,8 @@ The [quickstart](quickstart.md) walks through it, output included.
 | Push sessions to the partner | [OCPI `PUT` and `PATCH`](guides/ocpi-sessions.md) | :material-check: |
 | Take tokens (cards) from the partner | [Tokens module](guides/ocpi-tokens.md) | :material-check: |
 | Send CDRs to the partner | [OCPI `POST`, resend, credit](guides/ocpi-cdrs.md) | :material-check: |
+| Pull sessions and CDRs | [OCPI `GET` with a date range](guides/ocpi-sessions.md#pull-sessions-with-get) | :material-check: |
+| Send a broken or duplicate message, for tests | [`cpms fault`](guides/ocpi-fault-switch.md) | :material-check: |
 | Operate from one screen | [Terminal UI of `cpms run`](guides/terminal-ui.md) | :material-check: |
 | OCPP 2.0.1 | | planned |
 

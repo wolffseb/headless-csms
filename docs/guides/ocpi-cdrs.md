@@ -133,7 +133,7 @@ until an operator [resends](#resend) it.
 OCPI says messages "SHOULD NOT be queued", because a request that fails is stale by the time it
 can be repeated. A CDR is the exception: it is sealed and cannot change, so the message is never
 stale, and a missing bill is worse than a late one. The partner can also pull what it missed
-(the CDRs sender interface, which cpms does not serve yet).
+([`GET` on the CDRs sender interface](#pull-cdrs-with-get)).
 
 ### Never a duplicate of cpms's own making
 
@@ -174,6 +174,8 @@ queued; `cdr list` shows how it went.
 id**. The partner sees that id a second time. **That is deliberate**: it is for testing what a
 partner does with a duplicate, and it is not a way to correct a bill (a CDR cannot be changed).
 A CDR that is still being sent is refused: it is already on its way.
+To test a partner with a duplicate or a broken message of any module, without a CDR to resend, use
+[the fault switch](ocpi-fault-switch.md).
 
 ### Credit CDRs
 
@@ -190,9 +192,40 @@ A CDR that is still being sent is refused: it is already on its way.
 A CDR can be credited once, and a credit CDR cannot be credited. OCPI then lets the CPO send a
 new CDR with a new id; cpms has no command for that.
 
+## Pull CDRs with `GET`
+
+Besides the push, cpms serves the CDRs **Sender interface** (`cdrs` with role `SENDER` in the
+version details), so that a partner can fetch what a lost push did not bring:
+
+```
+GET {cdrs}?[date_from=...]&[date_to=...]&[offset=...]&[limit=...]
+```
+
+| Parameter | |
+|---|---|
+| `date_from` | Optional. Only CDRs with `last_updated` at or after it. |
+| `date_to` | Optional. Only CDRs with `last_updated` before it. |
+| `offset` | The first object returned; default 0. |
+| `limit` | The most objects on a page; default and maximum 100 (`X-Limit` says what applied). |
+
+- The filters apply to the real `last_updated`, milliseconds included, not to the second it is
+  written with. A CDR is never changed once sealed, so its `last_updated` is when it was
+  sealed (a credit CDR's, when it was made).
+- Every CDR cpms still holds is served, whatever became of its push: pending, accepted or
+  rejected ones, those no partner was registered for, and credit CDRs. They are the CDRs of
+  [what is kept](#when-a-cdr-is-sent): every pending one and the newest 1000 settled ones.
+- The oldest come first (by when they were sealed), so the pages of one request are the same
+  on every call. The answer carries `X-Total-Count` (all that match, without `limit` and
+  `offset`), `X-Limit`, and `Link: <...>; rel="next"` with the filters kept, unless it is the
+  last page.
+- What is served is the CDR that is sent: the same object, the same bytes.
+- A wrong parameter (not a date, a negative `offset`, a `limit` below 1) is HTTP 200 with
+  OCPI status `2001`.
+
+The module needs `TOKEN_C`, so only the registered partner can read it.
+
 ## Not done
 
-- The CDRs sender interface (`GET` with `date_from`, `date_to` and pagination) is not served.
 - Several tariffs, tariff restrictions (time of day, power), parking time and reservation costs.
 - `meter_id` and `signed_data`.
 - A CDR for a session started before this version: a CDR is sealed when a session completes.

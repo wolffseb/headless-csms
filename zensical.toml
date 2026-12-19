@@ -35,6 +35,7 @@ nav = [
     { "Send CDRs to the partner" = "guides/ocpi-cdrs.md" },
     { "Take commands from the partner" = "guides/ocpi-commands.md" },
     { "Take tokens from the partner" = "guides/ocpi-tokens.md" },
+    { "Send a broken or duplicate message" = "guides/ocpi-fault-switch.md" },
     { "Runbook: HYC50 limit while reserved" = "guides/hyc50-runbook.md" },
   ] },
   { "Reference" = [

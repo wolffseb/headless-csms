@@ -20,6 +20,7 @@ import (
 	ocpicdrs "github.com/wolffseb/cli-cpms/internal/ocpi/cdrs"
 	ocpicommands "github.com/wolffseb/cli-cpms/internal/ocpi/commands"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/credentials"
+	"github.com/wolffseb/cli-cpms/internal/ocpi/fault"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/locations"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/push"
 	ocpisessions "github.com/wolffseb/cli-cpms/internal/ocpi/sessions"
@@ -169,6 +170,10 @@ func run(cmd *cobra.Command, cfg *config.Config, statePath, socketPath string, l
 	// OCPI starts last: it is another way in to control, like the socket.
 	// Whether TOKEN_A or TOKEN_C gets in depends on the registration in
 	// state.json, which the credentials module keeps.
+	// The fault switch makes cpms send a broken or a duplicate message on
+	// demand. Nothing is armed at start and nothing is saved: only
+	// `cpms fault arm` against this run arms it.
+	faults := fault.New()
 	registrar := credentials.New(credentials.Options{
 		Store:        store,
 		TokenA:       cfg.OCPI.TokenA,
@@ -177,8 +182,10 @@ func run(cmd *cobra.Command, cfg *config.Config, statePath, socketPath string, l
 		PartyID:      cfg.OCPI.PartyID,
 		BusinessName: cfg.OCPIBusinessName(),
 		Log:          logger,
+		Faults:       faults,
 	})
 	ctl.AttachOCPI(registrar)
+	ctl.AttachFaults(faults)
 	cmdReceiver, err := ocpicommands.New(ocpicommands.Options{
 		Config: cfg, Core: svc, Control: commands, Partner: registrar, Log: logger,
 	})
@@ -418,6 +425,24 @@ func startOCPI(d ocpiDeps) (*ocpi.Server, error) {
 		return nil, err
 	}
 	if err := s.Register(sender.Module()); err != nil {
+		return nil, err
+	}
+	// The Sessions and CDRs sender interfaces, which the partner pulls what it
+	// missed from, are served from core's history.
+	sessionFeed, err := ocpisessions.NewProvider(ocpisessions.ProviderOptions{
+		Config: cfg, History: d.Core, URL: s.VersionURL() + "/sessions",
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Register(sessionFeed.Module()); err != nil {
+		return nil, err
+	}
+	cdrFeed, err := ocpicdrs.NewProvider(ocpicdrs.ProviderOptions{History: d.Core, URL: s.VersionURL() + "/cdrs"})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Register(cdrFeed.Module()); err != nil {
 		return nil, err
 	}
 	// Tokens: the partner pushes the cards it wants us to know.

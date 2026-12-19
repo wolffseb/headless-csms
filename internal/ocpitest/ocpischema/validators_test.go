@@ -176,6 +176,10 @@ func TestViolationsAreDetected(t *testing.T) {
 		{"normal CDR id over 36", ocpischema.CDR, validCDR, "id", `"` + strings.Repeat("x", 37) + `"`, "id", "at most 36"},
 		{"session only dimension in a CDR", ocpischema.CDR, validCDR, "charging_periods", `[{"start_date_time": "2026-01-01T10:00:00Z", "dimensions": [{"type": "ENERGY", "volume": 15}, {"type": "POWER", "volume": 22}]}]`, "charging_periods[0].dimensions[1].type", "Session Only"},
 		{"CDR energy does not add up", ocpischema.CDR, validCDR, "charging_periods", `[{"start_date_time": "2026-01-01T10:00:00Z", "dimensions": [{"type": "ENERGY", "volume": 10}]}, {"start_date_time": "2026-01-01T10:30:00Z", "dimensions": [{"type": "ENERGY", "volume": 6}]}]`, "total_energy", "adds up to 16.0000"},
+		// A value of the wrong type is one problem: what is computed from it
+		// (the sum of the periods' ENERGY, the cost) is not checked against it.
+		{"CDR total_energy as a string", ocpischema.CDR, validCDR, "total_energy", `"15"`, "total_energy", "expected a number"},
+		{"CDR total_time as a string", ocpischema.CDR, validCDR, "total_time", `"1"`, "total_time", "expected a number"},
 		{"CDR total_time is not the duration", ocpischema.CDR, validCDR, "total_time", `0.5`, "total_time", "session's duration"},
 		{"CDR parking longer than time", ocpischema.CDR, validCDR, "total_parking_time", `2`, "total_parking_time", "longer than total_time"},
 		{"CDR cost does not match the tariff", ocpischema.CDR, validCDR, "total_cost.before_taxes", `4.60`, "total_cost.before_taxes", "tariff gives 4.5000"},

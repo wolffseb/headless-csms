@@ -106,6 +106,8 @@ type EMSP struct {
 	requestIDs map[string]string
 	// received counts the CPO's requests by "module METHOD".
 	received map[string]int
+	// pulled counts the pages the mock fetched from the CPO, by module.
+	pulled map[string]int
 
 	faults []*faultRule
 	auth   map[string]Authorization
@@ -355,6 +357,15 @@ func (e *EMSP) logExchange(line string) {
 	e.exchanges = append(e.exchanges, time.Now().UTC().Format("15:04:05.000")+" "+line)
 }
 
+// PulledPages is how many pages the mock has GET from module of the CPO
+// (Pull and GetObject), so that a scenario can assert how many requests a
+// crawl took.
+func (e *EMSP) PulledPages(module string) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.pulled[module]
+}
+
 // Received is how many requests the CPO sent to module with method ("" for
 // any), counting those the mock refused. ModVersions counts versions and
 // version details.
@@ -440,6 +451,9 @@ type envelope struct {
 }
 
 func formatDateTime(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05Z") }
+
+// formatDateTimeMillis keeps milliseconds: DateTime allows fractional seconds.
+func formatDateTimeMillis(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
 // mustJSON marshals what the mock builds itself.
 func mustJSON(v any) []byte {

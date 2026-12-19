@@ -645,3 +645,47 @@ func TestSessionReservationRules(t *testing.T) {
 	put("R4", bad)
 	expectViolations(t, m, "a RESERVATION Session has charging periods")
 }
+
+// transport_and_format.asciidoc § Paginated Response: "multiple calls to the
+// same URL ... result in the same objects being returned", so an object that
+// comes on two pages of one crawl is a violation, which no single page shows.
+func TestPullFindsAnObjectOnTwoPages(t *testing.T) {
+	t.Parallel()
+	m, cpo := newRegistered(t)
+	cpo.set(func(f *fakeCPO) { f.dupAcrossPages = true })
+	if _, err := m.Pull(context.Background(), emsp.ModLocations, emsp.PullQuery{}); err != nil {
+		t.Fatal(err)
+	}
+	vs := expectViolations(t, m, "comes on two pages of one crawl")
+	if vs[0].Ref != "transport_and_format.asciidoc § Paginated Response" {
+		t.Errorf("ref = %q", vs[0].Ref)
+	}
+}
+
+// date_from is inclusive on the real timestamp, fraction included: the mock
+// sends it with milliseconds and does not round it down to the second. The
+// fake CPO ignores the filter, so L2 (10:00:00.000) is before 10:00:00.500.
+func TestPullChecksDateFromOnMilliseconds(t *testing.T) {
+	t.Parallel()
+	m, _ := newRegistered(t)
+	from := time.Date(2026, 1, 2, 10, 0, 0, 500_000_000, time.UTC)
+	if _, err := m.Pull(context.Background(), emsp.ModLocations, emsp.PullQuery{DateFrom: from, Limit: 3}); err != nil {
+		t.Fatal(err)
+	}
+	// The fake's page holds two objects and its Link drops the filter: that is
+	// a third violation, besides L1 and L2.
+	expectViolations(t, m, "last_updated before date_from", "last_updated before date_from", "must keep the filter date_from")
+}
+
+// X-Total-Count is "the total number of objects available ... that match the
+// given query": a crawl that ends with fewer than it said is a violation, on
+// top of the page that lacked its Link.
+func TestPullFindsFewerObjectsThanTheTotal(t *testing.T) {
+	t.Parallel()
+	m, cpo := newRegistered(t)
+	cpo.set(func(f *fakeCPO) { f.noNextLink = true })
+	if _, err := m.Pull(context.Background(), emsp.ModLocations, emsp.PullQuery{}); err != nil {
+		t.Fatal(err)
+	}
+	expectViolations(t, m, "no Link to the next page", "X-Total-Count is 3 on every page, but the pages hold 2 objects")
+}

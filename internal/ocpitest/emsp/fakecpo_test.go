@@ -38,6 +38,10 @@ type fakeCPO struct {
 	noRequestIDEcho, noRoutingHeaders, routingOnVersions bool
 	dataAsList, noTotalCount, reuseTokenC                bool
 	commandHTTPError                                     bool
+	// dupAcrossPages makes the second page repeat the first object.
+	dupAcrossPages bool
+	// noNextLink leaves the Link out of the first page, so a crawl ends early.
+	noNextLink bool
 }
 
 func newFakeCPO(t *testing.T) *fakeCPO {
@@ -229,12 +233,15 @@ func (f *fakeCPO) serveLocations(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	noTotal := f.noTotalCount
+	if f.dupAcrossPages && offset > 0 && len(page) > 0 {
+		page[len(page)-1] = f.locations[0]
+	}
 	f.mu.Unlock()
 	if !noTotal {
 		w.Header().Set("X-Total-Count", strconv.Itoa(len(f.locations)))
 	}
 	w.Header().Set("X-Limit", strconv.Itoa(limit))
-	if end < len(f.locations) {
+	if end < len(f.locations) && !f.noNextLink {
 		w.Header().Set("Link", fmt.Sprintf(`<%s/ocpi/2.3.0/locations?offset=%d&limit=%d>; rel="next"`, f.srv.URL, end, limit))
 	}
 	f.reply(w, r, true, 200, 1000, page)
