@@ -151,6 +151,45 @@ func (h *Handler) startTransaction(ctx context.Context, cpID string, payload jso
 		return nil, rpcErr
 	}
 
+	// The station's own timestamp is what identifies a message it sends again.
+	at, stamped := h.now(), false
+	if t, err := time.Parse(time.RFC3339, req.Timestamp); err == nil {
+		at, stamped = t, true
+	}
+	start := core.TransactionStart{
+		ConnectorID: req.ConnectorID,
+		IDTag:       req.IDTag,
+		MeterStart:  req.MeterStart,
+		At:          at,
+	}
+	if req.ReservationID != nil {
+		start.ReservationID = *req.ReservationID
+	}
+
+	// The same StartTransaction again, because the answer to the first never
+	// reached the station: it gets the first one's id and answer, and nothing
+	// is recorded twice.
+	if stamped {
+		if dup, found := h.core.DuplicateStart(cpID, start); found {
+			h.core.Seen(cpID)
+			h.log.Warn("the station sent a StartTransaction again; answering with the transaction it already has",
+				"charge_point", cpID, "transaction_id", dup.ID, "id_tag", req.IDTag, "timestamp", req.Timestamp)
+			txID, _ := strconv.Atoi(dup.ID)
+			if dup.Refused {
+				return StartTransactionConf{TransactionID: txID, IDTagInfo: IDTagInfo{Status: AuthInvalid}}, nil
+			}
+			// What the first answer said cannot be said again exactly: the
+			// tag's end may have moved. A tag that is no longer vouched for
+			// is Accepted until now, which the station's cache lets lapse at
+			// once: the transaction exists, so the answer cannot be no.
+			ok, until := h.core.TagAuthorisation(req.IDTag)
+			if !ok {
+				until = h.now()
+			}
+			return StartTransactionConf{TransactionID: txID, IDTagInfo: acceptedUntil(until)}, nil
+		}
+	}
+
 	// A tag nobody vouches for, and the partner does not allow, is refused
 	// with an Invalid idTagInfo rather than a CALLERROR: the message was
 	// perfectly well formed, the answer is just no.
@@ -165,22 +204,13 @@ func (h *Handler) startTransaction(ctx context.Context, cpID string, payload jso
 	// one replayed after an outage) names it. So a refusal gets an id too,
 	// and is recorded as a transaction that never ran.
 	txID := h.core.NextTransactionID()
-	start := core.TransactionStart{
-		ID:          strconv.Itoa(txID),
-		ConnectorID: req.ConnectorID,
-		IDTag:       req.IDTag,
-		MeterStart:  req.MeterStart,
-		At:          parseTime(req.Timestamp, h.now()),
-	}
+	start.ID = strconv.Itoa(txID)
 	if !ok {
 		h.core.Seen(cpID)
 		h.core.RefuseTransaction(cpID, start)
 		h.log.Warn("refusing transaction for unknown id tag", "charge_point", cpID, "id_tag", req.IDTag,
 			"transaction_id", txID)
 		return StartTransactionConf{TransactionID: txID, IDTagInfo: IDTagInfo{Status: AuthInvalid}}, nil
-	}
-	if req.ReservationID != nil {
-		start.ReservationID = *req.ReservationID
 	}
 	h.core.StartTransaction(cpID, start)
 

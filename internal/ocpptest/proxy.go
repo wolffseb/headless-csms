@@ -21,7 +21,9 @@ type Proxy struct {
 	conns    []net.Conn
 	// fromCSMS is everything relayed towards the station, for Saw.
 	fromCSMS bytes.Buffer
-	wg       sync.WaitGroup
+	// holdOn, when set, is text that starts a Hold when the CSMS sends it.
+	holdOn string
+	wg     sync.WaitGroup
 }
 
 // NewProxy relays to target, a host:port, until the test ends.
@@ -86,6 +88,9 @@ func (p *Proxy) relay(dst, src net.Conn, fromCSMS bool) {
 		n, err := src.Read(buf)
 		if n > 0 {
 			p.mu.Lock()
+			if fromCSMS && p.holdOn != "" && bytes.Contains(buf[:n], []byte(p.holdOn)) {
+				p.holding, p.holdOn = true, ""
+			}
 			drop := fromCSMS && p.holding
 			if fromCSMS && !drop {
 				p.fromCSMS.Write(buf[:n])
@@ -108,7 +113,7 @@ func (p *Proxy) Cut() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.refusing = true
-	p.holding = false
+	p.holding, p.holdOn = false, ""
 	for _, c := range p.conns {
 		_ = c.Close()
 	}
@@ -130,6 +135,17 @@ func (p *Proxy) Hold() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.holding = true
+}
+
+// HoldFrom is Hold, starting with the first message from the CSMS that
+// contains s, which is dropped too. With the text of one answer, that is a
+// connection that drops after the CSMS processed a request and before the
+// answer arrived. (What the station sends cannot be matched here: a client's
+// WebSocket frames are masked.) Cut ends it.
+func (p *Proxy) HoldFrom(s string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.holdOn = s
 }
 
 // Saw reports whether anything relayed to the station so far contained s.

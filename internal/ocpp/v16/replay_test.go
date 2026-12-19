@@ -101,3 +101,94 @@ func TestReplayedMeterValuesKeepTheirSampleTimes(t *testing.T) {
 		})
 	}
 }
+
+// The same StartTransaction twice (#44, gap 5): the station never got the
+// answer to the first, and sends the same bytes after it is back. The second
+// gets the first's id; nothing is recorded twice.
+func TestDuplicateStartTransactionGetsTheExistingID(t *testing.T) {
+	t.Parallel()
+
+	req := v16.StartTransactionReq{ConnectorID: 1, IDTag: testTag, MeterStart: 1000, Timestamp: "2026-08-14T12:00:00Z"}
+	h, svc := newHandler(t)
+	svc.Connected(testCP)
+	events, cancel := svc.Subscribe("test")
+	defer cancel()
+
+	first := call[v16.StartTransactionConf](t, h, v16.ActionStartTransaction, req)
+	again := call[v16.StartTransactionConf](t, h, v16.ActionStartTransaction, req)
+	if again.TransactionID != first.TransactionID || again.IDTagInfo.Status != v16.AuthAccepted {
+		t.Fatalf("the second answer = %+v, want Accepted with transaction %d", again, first.TransactionID)
+	}
+	snap, _ := svc.Snapshot().ChargePoint(testCP)
+	if len(snap.Transactions) != 1 || !snap.Transactions[0].Active() {
+		t.Errorf("transactions = %+v, want the one, running", snap.Transactions)
+	}
+	if n := len(svc.Sessions()); n != 1 {
+		t.Errorf("%d sessions, want 1", n)
+	}
+	started := 0
+	for len(events) > 0 {
+		if e := <-events; e.Kind == core.EventTransactionStarted {
+			started++
+		}
+	}
+	if started != 1 {
+		t.Errorf("%d transaction_started events, want 1", started)
+	}
+	// The counter was not spent on it: the next real transaction is the next id.
+	other := call[v16.StartTransactionConf](t, h, v16.ActionStartTransaction, v16.StartTransactionReq{
+		ConnectorID: 2, IDTag: testTag, MeterStart: 0, Timestamp: "2026-08-14T12:00:00Z",
+	})
+	if other.TransactionID != first.TransactionID+1 {
+		t.Errorf("next transaction id = %d, want %d", other.TransactionID, first.TransactionID+1)
+	}
+}
+
+// What makes a StartTransaction the same one is the connector, tag, meterStart
+// and the station's timestamp. Anything else differing is another session, and
+// a start without a timestamp (cpms stamps it with its own clock) is never
+// taken for a repeat.
+func TestStartTransactionsThatDifferAreNotDuplicates(t *testing.T) {
+	t.Parallel()
+
+	base := v16.StartTransactionReq{ConnectorID: 1, IDTag: testTag, MeterStart: 1000, Timestamp: "2026-08-14T12:00:00Z"}
+	for name, mutate := range map[string]func(*v16.StartTransactionReq){
+		"another meterStart": func(r *v16.StartTransactionReq) { r.MeterStart = 1001 },
+		"another time":       func(r *v16.StartTransactionReq) { r.Timestamp = "2026-08-14T12:00:01Z" },
+		"another tag":        func(r *v16.StartTransactionReq) { r.IDTag = "OTHER" },
+		"no timestamp":       func(r *v16.StartTransactionReq) { r.Timestamp = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, svc := newHandler(t)
+			svc.Connected(testCP)
+			svc.AuthoriseTag("OTHER", time.Hour)
+			first := call[v16.StartTransactionConf](t, h, v16.ActionStartTransaction, base)
+			second := base
+			mutate(&second)
+			got := call[v16.StartTransactionConf](t, h, v16.ActionStartTransaction, second)
+			if got.TransactionID == first.TransactionID {
+				t.Errorf("%s was answered with the first transaction's id", name)
+			}
+		})
+	}
+}
+
+// A start cpms refused, sent again, is refused again with the same id, and is
+// recorded once.
+func TestDuplicateRefusedStartGetsTheSameAnswer(t *testing.T) {
+	t.Parallel()
+
+	h, svc := newHandler(t)
+	svc.Connected(testCP)
+	req := v16.StartTransactionReq{ConnectorID: 1, IDTag: "NOBODY", MeterStart: 5, Timestamp: "2026-08-14T12:00:00Z"}
+	first := call[v16.StartTransactionConf](t, h, v16.ActionStartTransaction, req)
+	again := call[v16.StartTransactionConf](t, h, v16.ActionStartTransaction, req)
+	if first.IDTagInfo.Status != v16.AuthInvalid || again.IDTagInfo.Status != v16.AuthInvalid || again.TransactionID != first.TransactionID {
+		t.Errorf("answers = %+v, %+v, want the same id, both Invalid", first, again)
+	}
+	snap, _ := svc.Snapshot().ChargePoint(testCP)
+	if len(snap.Transactions) != 1 {
+		t.Errorf("transactions = %+v, want the one refused", snap.Transactions)
+	}
+}

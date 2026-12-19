@@ -57,6 +57,38 @@ func (s *Service) NextRemoteStartID() (int, error) {
 	return id, nil
 }
 
+// DuplicateStart finds the transaction a station's StartTransaction is a
+// second delivery of.
+//
+// If the connection drops after cpms processed a StartTransaction but before
+// its answer arrived, the station sends the same bytes again once it is back
+// (OCPP 1.6 §3.7: a message is retried until it is answered). Treating that as
+// a new session would hand out a second id, end the first transaction as
+// superseded, and leave the partner with a bogus completed Session and CDR
+// besides the real one (#44, gap 5). So a start for the same connector, tag,
+// meterStart and station timestamp as a transaction cpms already holds
+// (running, ended, or refused) is that transaction. t.At must be the
+// station's own timestamp: without one nothing identifies the message, and
+// found is false.
+func (s *Service) DuplicateStart(cpID string, t TransactionStart) (tx Transaction, found bool) {
+	if t.At.IsZero() {
+		return Transaction{}, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	cp, ok := s.cps[cpID]
+	if !ok {
+		return Transaction{}, false
+	}
+	for _, old := range cp.transactions {
+		if old.ConnectorID == t.ConnectorID && old.MeterStart == t.MeterStart &&
+			old.StartedAt.Equal(t.At) && strings.EqualFold(old.IDTag, t.IDTag) {
+			return *old, true
+		}
+	}
+	return Transaction{}, false
+}
+
 // StartTransaction records a session the station has started.
 //
 // If the session redeems a reservation, the reservation ends as consumed.
