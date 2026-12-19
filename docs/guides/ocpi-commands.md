@@ -56,7 +56,7 @@ date -u -d '+30 minutes' +%Y-%m-%dT%H:%M:%SZ   # Linux
 ```
 
 ```sh
-TOKEN_C=change-me-token-c   # ocpi.token_c from config.yaml
+TOKEN_C=...   # the token in cpms's answer to the partner's credentials POST or PUT
 auth="Authorization: Token $(printf '%s' "$TOKEN_C" | base64 | tr -d '\n')"
 curl -s -H "$auth" -H 'Content-Type: application/json' -d @reserve.json \
   http://127.0.0.1:8080/ocpi/2.3.0/commands/RESERVE_NOW
@@ -159,11 +159,11 @@ the next command. A result still waiting when cpms stops is lost.
     them when it registered. Any other URL is answered at once with HTTP 400 and `2001`;
     nothing is sent to the station and nothing is posted.
 
-    The check is needed because `TOKEN_C` is the same for every registration: a former
-    partner that still holds it could otherwise send a command naming its own URL and be
-    sent the current partner's `TOKEN_B`. **Rotate `ocpi.token_c` whenever the partner
-    changes**, so that the former one is locked out altogether (see
-    [OCPI partner](ocpi-partner.md)).
+    The check matters when `ocpi.token_c` is set and `TOKEN_C` is therefore the same for
+    every registration: a former partner that still holds it could otherwise send a
+    command naming its own URL and be sent the current partner's `TOKEN_B`. **Rotate
+    `ocpi.token_c` whenever the partner changes**, or leave it unset so that each
+    registration gets its own (see [OCPI partner](ocpi-partner.md)).
 
 A `response_url` belongs to the registration its command arrived under. If that partner is
 unregistered, and another registers (or the same one registers again from the start), a

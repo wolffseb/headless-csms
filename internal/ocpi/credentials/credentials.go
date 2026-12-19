@@ -4,12 +4,16 @@
 // TOKEN_C.
 //
 // Registration state lives in state.json (state.OCPI), so it survives a
-// restart. Our own tokens, A and C, live in config and never change at
-// runtime; see the PUT handler for what that means for the spec.
+// restart. TOKEN_A lives in config. TOKEN_C is generated anew on every
+// registration and update, as credentials.asciidoc requires, and kept with
+// the registration; with ocpi.token_c set in config, cpms hands that one out
+// instead (a deliberate deviation, see Options.TokenC).
 package credentials
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -36,9 +40,15 @@ type Store interface {
 type Options struct {
 	// Store holds the registration.
 	Store Store
-	// TokenA and TokenC are ours, from config: TOKEN_A opens registration,
-	// TOKEN_C is what the counterparty uses once registered.
-	TokenA, TokenC string
+	// TokenA is ours, from config: it opens registration.
+	TokenA string
+	// TokenC, when set (config ocpi.token_c), is the TOKEN_C handed out on
+	// every registration and update. That deviates from OCPI, whose POST and
+	// PUT "must generate a new credentials token", and is off by default:
+	// empty, a new random TOKEN_C is generated each time and stored with the
+	// registration. A registration stored without one (from an older cpms)
+	// is still opened by this token.
+	TokenC string
 	// CountryCode, PartyID and BusinessName describe us in our credentials
 	// object.
 	CountryCode, PartyID, BusinessName string
@@ -56,9 +66,11 @@ type Registrar struct {
 	opts   Options
 	log    *slog.Logger
 	tokenA ocpi.Secret
-	tokenC ocpi.Secret
-	// client calls the counterparty with the stored TOKEN_B.
+	// client calls the counterparty with the stored TOKEN_B, for the
+	// Configuration Modules (versions, credentials); routed is the same with
+	// the routing headers, for the Functional Modules.
 	client *client.Client
+	routed *client.Client
 
 	// mu guards inflight and makes every check-then-change of the registration
 	// atomic. It is only ever held for a state read or write, never across a
@@ -87,9 +99,12 @@ func New(opts Options) *Registrar {
 		opts:   opts,
 		log:    opts.Log,
 		tokenA: ocpi.NewSecret(opts.TokenA),
-		tokenC: ocpi.NewSecret(opts.TokenC),
 	}
 	r.client = client.New(client.Options{HTTP: opts.HTTP, Log: opts.Log, Token: r.tokenB})
+	r.routed = r.client.Routed(func() (ocpi.Party, ocpi.Party) {
+		to, _ := r.Partner()
+		return r.Party(), to
+	})
 	return r
 }
 
@@ -110,7 +125,7 @@ func (r *Registrar) Authenticator() ocpi.Authenticator {
 // accessFor is what token grants while reg is the registration.
 func (r *Registrar) accessFor(reg *state.OCPIRegistration, token string) ocpi.Access {
 	if reg != nil {
-		if r.tokenC.Matches(token) {
+		if c := r.tokenCOf(reg); c != "" && ocpi.NewSecret(c).Matches(token) {
 			return ocpi.AccessModules
 		}
 		return ocpi.AccessNone
@@ -119,6 +134,31 @@ func (r *Registrar) accessFor(reg *state.OCPIRegistration, token string) ocpi.Ac
 		return ocpi.AccessRegistration
 	}
 	return ocpi.AccessNone
+}
+
+// tokenCOf is the TOKEN_C of a registration: the generated one stored with
+// it, or else the configured one ("" when there is neither, which nothing
+// matches).
+func (r *Registrar) tokenCOf(reg *state.OCPIRegistration) string {
+	if reg.TokenC != "" {
+		return reg.TokenC
+	}
+	return r.opts.TokenC
+}
+
+// newTokenC is the TOKEN_C for a registration or an update: "If successful,
+// the server must generate a new credentials token" (credentials.asciidoc §
+// POST Method and § PUT Method). The stored part is "" when the configured
+// one is handed out. 32 random bytes in unpadded base64url are 43 printable
+// non-whitespace ASCII characters, within the token's string(64).
+func (r *Registrar) newTokenC() (token, stored string) {
+	if r.opts.TokenC != "" {
+		return r.opts.TokenC, ""
+	}
+	var b [32]byte
+	_, _ = rand.Read(b[:]) // crypto/rand.Read never fails on supported platforms.
+	t := base64.RawURLEncoding.EncodeToString(b[:])
+	return t, t
 }
 
 // holds reports whether the token req carries is still the right one for
@@ -155,10 +195,30 @@ func (r *Registrar) Registration() *state.OCPIRegistration {
 	return r.opts.Store.Get().OCPI
 }
 
-// Client calls the registered counterparty with its TOKEN_B, read fresh on
-// every call. Calls made while unregistered carry an empty token, which the
-// counterparty refuses.
-func (r *Registrar) Client() *client.Client { return r.client }
+// Client calls the registered counterparty's Functional Modules with its
+// TOKEN_B, read fresh on every call, and the routing headers. Calls made while
+// unregistered carry an empty token, which the counterparty refuses.
+func (r *Registrar) Client() *client.Client { return r.routed }
+
+// Party is us, as the routing headers name us.
+func (r *Registrar) Party() ocpi.Party {
+	return ocpi.Party{CountryCode: r.opts.CountryCode, PartyID: r.opts.PartyID}
+}
+
+// Partner is the registered counterparty as the routing headers name it: its
+// eMSP role, or else its first role. It reports false when nothing is
+// registered.
+func (r *Registrar) Partner() (ocpi.Party, bool) {
+	reg := r.opts.Store.Get().OCPI
+	if reg == nil || len(reg.Roles) == 0 {
+		return ocpi.Party{}, false
+	}
+	role, ok := EMSPRole(reg)
+	if !ok {
+		role = reg.Roles[0]
+	}
+	return ocpi.Party{CountryCode: role.CountryCode, PartyID: role.PartyID}, true
+}
 
 // Registered identifies the current registration, as its RegisteredAt: it is
 // set by a registration (POST) and kept by an update (PUT), so it changes
@@ -182,7 +242,7 @@ func (r *Registrar) ClientFor(registration time.Time) (*client.Client, bool) {
 	if reg == nil || !reg.RegisteredAt.Equal(registration) {
 		return nil, false
 	}
-	return r.client.WithToken(reg.TokenB), true
+	return r.routed.WithToken(reg.TokenB), true
 }
 
 // AllowsResponseURL reports whether a command's response_url may be sent
@@ -191,8 +251,8 @@ func (r *Registrar) ClientFor(registration time.Time) (*client.Client, bool) {
 // registration, its versions URL or one of its endpoints. TOKEN_B already goes
 // to those hosts, so a result sent there discloses nothing new.
 //
-// The check is there because TOKEN_C is the same for every registration (it
-// comes from config): a former partner that still holds it can send commands
+// The check is there for ocpi.token_c: with it set, TOKEN_C is the same for
+// every registration, and a former partner that still holds it can send commands
 // to the current one's registration, and would otherwise name its own URL and
 // be sent the current partner's TOKEN_B.
 func (r *Registrar) AllowsResponseURL(registration time.Time, responseURL string) bool {
@@ -383,7 +443,7 @@ func (r *Registrar) serveGet(w http.ResponseWriter, req *http.Request) {
 	}
 	token := r.opts.TokenA
 	if reg != nil {
-		token = r.opts.TokenC
+		token = r.tokenCOf(reg)
 	}
 	ocpi.WriteOK(w, r.ours(token))
 }
@@ -471,6 +531,8 @@ func (r *Registrar) servePost(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	reg.RegisteredAt = r.opts.Now()
+	tokenC, stored := r.newTokenC()
+	reg.TokenC = stored
 
 	if err := r.opts.Store.Update(func(st *state.State) error {
 		st.OCPI = reg
@@ -482,18 +544,14 @@ func (r *Registrar) servePost(w http.ResponseWriter, req *http.Request) {
 	}
 
 	r.logRegistered("ocpi registered", reg)
-	ocpi.WriteOK(w, r.ours(r.opts.TokenC))
+	ocpi.WriteOK(w, r.ours(tokenC))
 }
 
-// servePut updates the registration: a new TOKEN_B and freshly fetched
-// endpoints.
-//
-// Deviation from the spec, by decision: OCPI says a PUT must answer with a
-// newly generated TOKEN_C. Ours lives in config, which cpms never writes, and
-// a generated one would have to live in state.json as a second source of
-// truth for our own token. So the PUT answers with the same TOKEN_C. Rotating
-// it is an operator action: change ocpi.token_c, restart, and have the
-// counterparty register again.
+// servePut updates the registration: a new TOKEN_B, freshly fetched
+// endpoints, and a new TOKEN_C, which replaces the old one at once: "If
+// successful, the server must generate a new credentials token for the
+// client". With ocpi.token_c configured it answers with that one instead
+// (see Options.TokenC).
 func (r *Registrar) servePut(w http.ResponseWriter, req *http.Request) {
 	creds, ok := decodeCredentials(w, req)
 	if !ok {
@@ -513,6 +571,8 @@ func (r *Registrar) servePut(w http.ResponseWriter, req *http.Request) {
 	}
 	// "Registered since" stays the first registration.
 	reg.RegisteredAt = old.RegisteredAt
+	tokenC, stored := r.newTokenC()
+	reg.TokenC = stored
 
 	if err := r.opts.Store.Update(func(st *state.State) error {
 		st.OCPI = reg
@@ -524,7 +584,7 @@ func (r *Registrar) servePut(w http.ResponseWriter, req *http.Request) {
 	}
 
 	r.logRegistered("ocpi registration updated", reg)
-	ocpi.WriteOK(w, r.ours(r.opts.TokenC))
+	ocpi.WriteOK(w, r.ours(tokenC))
 }
 
 // serveDelete is the counterparty unregistering: TOKEN_C stops working and
