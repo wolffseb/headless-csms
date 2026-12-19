@@ -47,7 +47,13 @@ func (s *Service) TagAuthorised(tag string) bool {
 //   - the tag of an active reservation, so that it can be redeemed, until the
 //     reservation expires (and, while a replacement is out, the original's);
 //   - the tag of a START_SESSION within TagGrantWindow of the command, until
-//     the window ends.
+//     the window ends;
+//   - the uid of an RFID token the eMSP pushed that may be accepted without
+//     asking it (Token.Whitelistable: valid, whitelist ALWAYS or ALLOWED),
+//     which has no end either. A token with any other whitelist, or one that
+//     is not valid, is not accepted here: the spec has the CPO ask the eMSP
+//     in real time for NEVER and ALLOWED_OFFLINE, and refusing in the
+//     meantime is the stricter reading (see Token.Whitelistable).
 //
 // A station keeps what it is told in its Authorization Cache, so the answer
 // must carry the end (idTagInfo.expiryDate), or the entry would never lapse.
@@ -59,6 +65,9 @@ func (s *Service) TagAuthorisation(tag string) (ok bool, until time.Time) {
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if t, found := s.rfidTokenLocked(tag); found && t.Whitelistable() {
+		return true, time.Time{}
+	}
 	vouch := func(end time.Time) {
 		ok = true
 		if end.After(until) {

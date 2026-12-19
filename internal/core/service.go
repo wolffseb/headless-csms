@@ -211,6 +211,9 @@ type Service struct {
 	sessions    map[string]*Session
 	sessionByTx map[string]string
 	sessionSeq  uint64
+	// tokens are the OCPI tokens the partner pushed (see tokens.go).
+	tokens   map[TokenKey]*Token
+	tokenSeq uint64
 	// cdrs are the OCPI CDRs by id (see cdr.go).
 	cdrs   map[string]*CDR
 	cdrSeq uint64
@@ -295,6 +298,7 @@ func New(cfg *config.Config, opts ...Option) *Service {
 		tagGrants:         make(map[string]time.Time),
 		sessions:          make(map[string]*Session),
 		sessionByTx:       make(map[string]string),
+		tokens:            make(map[TokenKey]*Token),
 		cdrs:              make(map[string]*CDR),
 		nextReservationID: 1,
 		nextTransactionID: 1,
