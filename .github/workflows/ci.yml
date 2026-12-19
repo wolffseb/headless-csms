@@ -49,6 +49,11 @@ jobs:
 
       # The race detector matters here: cpms runs a WebSocket server, an HTTP
       # server and a TUI in one process, all reading the same core state.
+      # The OCPI compliance suite on its own, so a failure shows as one. The
+      # step above runs it too, as part of ./...
+      - name: OCPI compliance suite
+        run: make compliance
+
       - name: Test
         run: go test -race ./...
 

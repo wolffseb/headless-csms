@@ -47,6 +47,7 @@ nav = [
     { "Sequences" = "architecture/sequences.md" },
   ] },
   { "Development" = "development.md" },
+  { "OCPI compliance" = "compliance.md" },
 ]
 
 [project.theme]
