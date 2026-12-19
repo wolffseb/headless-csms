@@ -78,6 +78,8 @@ type rigOptions struct {
 	staticTokenC bool
 	// extraOCPI is YAML appended to the ocpi block, indented two spaces.
 	extraOCPI string
+	// pushDebounce is ocpi.push.debounce; default 50ms.
+	pushDebounce string
 	// emsp configures the mock.
 	emsp emsp.Options
 }
@@ -145,6 +147,13 @@ func newRig(t *testing.T, opts ...func(*rigOptions)) *rig {
 	return r
 }
 
+func (r *rig) debounce() string {
+	if r.opts.pushDebounce != "" {
+		return r.opts.pushDebounce
+	}
+	return "50ms"
+}
+
 // config is the rig's config.yaml.
 func (r *rig) config() string {
 	var b strings.Builder
@@ -166,9 +175,9 @@ ocpi:
   token_a: "%s"
   business_name: Compliance CPO
   push:
-    debounce: 50ms
+    debounce: %s
     max_retries: 2
-`, chargerID, r.ocppPort, r.ocpiPort, defaultTag, cpoCountry, cpoParty, r.ocpiPort, rigTokenA)
+`, chargerID, r.ocppPort, r.ocpiPort, defaultTag, cpoCountry, cpoParty, r.ocpiPort, rigTokenA, r.debounce())
 	if r.opts.staticTokenC {
 		b.WriteString(tokenCLine)
 	}

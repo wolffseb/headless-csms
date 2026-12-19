@@ -36,6 +36,7 @@ Spec: [Locations module, receiver interface](https://github.com/ocpi/ocpi/blob/r
 |---|---|
 | An EVSE status changes | One `PATCH` after `ocpi.push.debounce`, carrying the status at the end of the wait. |
 | Five changes inside the wait | Still one `PATCH`, with the last status. An older status can never overwrite a newer one. |
+| An EVSE leaves a status and is back in it inside the wait (`AVAILABLE`, `CHARGING`, `AVAILABLE`) | No `PATCH`: the partner has that status already, and the specification says "only actual changes should be pushed". |
 | An EVSE flaps for minutes | One `PATCH` per window: the window does not restart on every change. |
 | The station disconnects | Every EVSE becomes `UNKNOWN`, so each gets its own `PATCH`. |
 | No registration, or the partner lists no `locations` receiver | No call, and nothing logged above debug level. |

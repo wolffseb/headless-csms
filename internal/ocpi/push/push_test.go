@@ -540,8 +540,11 @@ func TestUnregisterDuringBackoffStopsTheRetry(t *testing.T) {
 	}
 }
 
-// If the bus lost events for the pusher, every EVSE is pushed once. Drops is
-// cumulative, so only a rise counts: the same total seen again is nothing.
+// If the bus lost events for the pusher, every EVSE is looked at once. Drops is
+// cumulative, so only a rise counts: the same total seen again is nothing. An
+// EVSE the partner already has in its current status gets no PATCH ("only
+// actual changes should be pushed", mod_locations.asciidoc § Flow and
+// Lifecycle), so the second round below sends nothing.
 func TestDropsPushEveryEVSEOncePerRise(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -573,13 +576,44 @@ func TestDropsPushEveryEVSEOncePerRise(t *testing.T) {
 		t.Error("an old drop count marked the EVSEs dirty again")
 	}
 
-	// A further rise is another round.
+	// A further rise is another round, in which the partner is found to
+	// have every status already.
 	r.core.setDrops(2)
 	r.pushRound(r.evses())
-	r.emsp.waitPatches(2 * r.evses())
 	eventually(t, "the round to end", func() bool { return r.pusher.Status().Pending == 0 })
-	if n := len(r.emsp.got()); n != 2*r.evses() {
-		t.Errorf("%d PATCHes, want %d", n, 2*r.evses())
+	if n := len(r.emsp.got()); n != r.evses() {
+		t.Errorf("%d PATCHes, want the %d of the first round only", n, r.evses())
+	}
+}
+
+// An EVSE that went away and came back to the status the partner has, inside
+// one debounce window, is no change: the partner gets no PATCH, which would
+// repeat its last one. A change that ends elsewhere, or a retry after a failed
+// PATCH, still goes out.
+func TestChangesThatCancelOutAreNotPushed(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.register()
+	r.connect()
+	r.pushRound(r.evses())
+	r.emsp.waitPatches(r.evses())
+
+	r.setStatus(0, core.StatusCharging)
+	r.core.flush(t)
+	r.waitTimer(1)
+	r.setStatus(0, core.StatusAvailable)
+	r.core.flush(t)
+	r.clk.Advance(r.debounce)
+	eventually(t, "the round to end", func() bool { return r.pusher.Status().Pending == 0 })
+	if n := len(r.emsp.got()); n != r.evses() {
+		t.Fatalf("%d PATCHes, want the %d of the first round: AVAILABLE, CHARGING, AVAILABLE is no change", n, r.evses())
+	}
+
+	// The next real change is pushed.
+	r.setStatus(0, core.StatusCharging)
+	r.pushRound(1)
+	if s := r.emsp.waitPatches(r.evses() + 1)[r.evses()].status(); s != "CHARGING" {
+		t.Errorf("status = %s, want CHARGING", s)
 	}
 }
 
@@ -715,5 +749,48 @@ func TestNewNeedsItsParts(t *testing.T) {
 	t.Parallel()
 	if _, err := push.New(push.Options{}); err == nil {
 		t.Error("New accepted no options")
+	}
+}
+
+// credentials.asciidoc § DELETE Method: "Both parties must end any automated
+// communication." A PATCH that is on the wire when the partner unregisters is
+// cancelled, is not retried, and is no error.
+func TestUnregisterCancelsAnInFlightPatch(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.register()
+	cancelled := make(chan struct{})
+	r.emsp.setHold(func(ctx context.Context) {
+		select {
+		case <-ctx.Done():
+			close(cancelled)
+		case <-time.After(5 * time.Second):
+		}
+	})
+	r.core.Connected(r.cfg.Chargers[0].ID)
+	r.setStatus(0, core.StatusCharging)
+	r.pushRound(1)
+	r.emsp.waitPatches(1)
+
+	r.unregister()
+	select {
+	case <-cancelled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the PATCH on the wire was not cancelled by the unregistration")
+	}
+	eventually(t, "the push to be idle", func() bool { return r.pusher.Status().Pending == 0 })
+	if r.clk.Pending() != 0 {
+		t.Error("a retry is scheduled after the unregistration")
+	}
+	if n := len(r.emsp.got()); n != 1 {
+		t.Errorf("%d PATCHes, want the one that was on the wire", n)
+	}
+	for _, bad := range []string{"level=ERROR", "level=WARN"} {
+		if n := r.logs.count(bad); n != 0 {
+			t.Errorf("an unregistration logged %s:\n%s", bad, r.logs.String())
+		}
+	}
+	if st := r.pusher.Status(); st.LastError != "" {
+		t.Errorf("recorded as an error: %q", st.LastError)
 	}
 }

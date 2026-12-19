@@ -671,3 +671,47 @@ func TestCDRsAreIndependent(t *testing.T) {
 		t.Errorf("the partner holds %d CDRs", r.emsp.distinct())
 	}
 }
+
+// credentials.asciidoc § DELETE Method: "Both parties must end any automated
+// communication." A CDR request on the wire when the partner unregisters is
+// cancelled and not retried; the CDR stays unconfirmed (it may have got
+// through) and waits for the next partner.
+func TestUnregisterCancelsACDRRequestOnTheWire(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.register()
+	hold := make(chan struct{})
+	t.Cleanup(func() { close(hold) })
+	r.emsp.mu.Lock()
+	r.emsp.hold = hold
+	r.emsp.mu.Unlock()
+	r.charge("17", "")
+	r.firstAttempt()
+	r.emsp.wait(1)
+
+	r.call(http.MethodDelete, r.tokenC, nil)
+	// Well inside the request's own timeout, so only the unregistration can
+	// be what cancelled it.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		r.emsp.mu.Lock()
+		aborted := r.emsp.aborted
+		r.emsp.mu.Unlock()
+		if aborted == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the request on the wire was not cancelled by the unregistration")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	r.clk.Advance(time.Hour)
+	time.Sleep(100 * time.Millisecond)
+	if n := len(r.emsp.got()); n != 1 {
+		t.Errorf("%d requests, want only the one that was on the wire", n)
+	}
+	c := r.cdr("17")
+	if c.Send.State == core.CDRAccepted || c.Send.State == core.CDRRejected || !c.Send.Unconfirmed {
+		t.Errorf("send = %+v, want pending and unconfirmed", c.Send)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/wolffseb/cli-cpms/internal/core"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/client"
@@ -20,6 +21,9 @@ import (
 type Registration interface {
 	Registration() *state.OCPIRegistration
 	Client() *client.Client
+	// Begin scopes a call to the registration read from Registration, see
+	// credentials.Registrar.Begin.
+	Begin(ctx context.Context, registration time.Time) (context.Context, context.CancelFunc, bool)
 }
 
 // AuthorizerOptions configure an Authorizer.
@@ -95,7 +99,17 @@ func (a *Authorizer) Authorize(ctx context.Context, req core.RealTimeRequest) (c
 	// RFID, which is what a card reader reads.
 	target := strings.TrimRight(endpoint, "/") + "/" + url.PathEscape(req.IDTag) + "/authorize?type=" + core.TokenTypeRFID
 	body := locationReferences{LocationID: req.LocationID, EVSEUIDs: req.EVSEUIDs}
-	resp, err := a.opts.Registration.Client().Post(ctx, target, body)
+	bctx, done, ok := a.opts.Registration.Begin(ctx, reg.RegisteredAt)
+	if !ok {
+		return core.RealTimeAnswer{}, core.ErrRealTimeUnavailable
+	}
+	defer done()
+	resp, err := a.opts.Registration.Client().Post(bctx, target, body)
+	if err != nil && bctx.Err() != nil && ctx.Err() == nil {
+		// The registration ended with the request on the wire: it was
+		// cancelled, and there is nobody to ask any more.
+		return core.RealTimeAnswer{}, fmt.Errorf("%w: the registration ended", core.ErrRealTimeUnavailable)
+	}
 	if err != nil {
 		var oe *client.Error
 		if !errors.As(err, &oe) {

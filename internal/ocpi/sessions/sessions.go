@@ -73,6 +73,9 @@ type Core interface {
 // time. *credentials.Registrar satisfies it.
 type Registration interface {
 	Registration() *state.OCPIRegistration
+	// Begin scopes a call to the registration read from Registration, see
+	// credentials.Registrar.Begin.
+	Begin(ctx context.Context, registration time.Time) (context.Context, context.CancelFunc, bool)
 	Client() *client.Client
 }
 
@@ -431,7 +434,13 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 	}
 
 	target := sessionURL(endpoint, cfg, se.ID)
-	rctx := ocpi.WithRouting(ctx, routing(cfg, reg))
+	bctx, done, ok := s.opts.Registration.Begin(ctx, reg.RegisteredAt)
+	if !ok {
+		s.log.Debug("not pushing a session: the registration ended", "session_id", se.ID)
+		return idle
+	}
+	defer done()
+	rctx := ocpi.WithRouting(bctx, routing(cfg, reg))
 
 	method := "PATCH"
 	var err error
@@ -454,6 +463,10 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 	case ctx.Err() != nil:
 		// Shutting down: nobody needs an error for it.
 		return abandoned
+	case bctx.Err() != nil:
+		// The registration ended with the request on the wire.
+		w.put = false
+		return idle
 	}
 
 	// A PATCH that failed may have been applied: the next request replaces

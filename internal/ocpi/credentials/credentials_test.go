@@ -1203,3 +1203,57 @@ func TestOlderRegistrationKeepsTheConfiguredToken(t *testing.T) {
 		t.Error("an older registration without a token_c opens with an empty or unconfigured token")
 	}
 }
+
+// credentials.asciidoc § DELETE Method: "Both parties must end any automated
+// communication." Begin opens a call that ends with its registration: the
+// partner's DELETE and the operator's unregistration both cancel it, nothing
+// begins after, a PUT does not end it, and a call of a former registration is
+// refused.
+func TestBeginScopesACallToItsRegistration(t *testing.T) {
+	t.Parallel()
+	bg := context.Background()
+	for _, how := range []string{"the partner unregisters", "the operator unregisters"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			h, emsp := newHarness(t), newFakeEMSP(t)
+			if _, _, ok := h.reg.Begin(bg, time.Time{}); ok {
+				t.Error("Begin opened a call with nothing registered")
+			}
+			h.register(emsp)
+			first := h.reg.Registered()
+
+			ctx, done, ok := h.reg.Begin(bg, first)
+			if !ok {
+				t.Fatal("Begin refused the current registration")
+			}
+			defer done()
+			// A PUT rotates TOKEN_B and keeps the registration.
+			h.do(http.MethodPut, "credentials", h.cfg.OCPI.TokenC, theirCredentials(newTokenB, emsp.versionsURL()))
+			if ctx.Err() != nil {
+				t.Fatal("a credentials PUT ended the call")
+			}
+
+			if how == "the partner unregisters" {
+				h.do(http.MethodDelete, "credentials", h.cfg.OCPI.TokenC, nil)
+			} else if _, err := h.reg.Unregister(bg); err != nil {
+				t.Fatal(err)
+			}
+			if ctx.Err() == nil {
+				t.Error("the call was not ended by the unregistration")
+			}
+			if _, _, ok := h.reg.Begin(bg, first); ok {
+				t.Error("Begin opened a call for an unregistered registration")
+			}
+
+			h.register(emsp)
+			if _, _, ok := h.reg.Begin(bg, first); ok {
+				t.Error("Begin opened a call for the former registration after another registered")
+			}
+			if _, done2, ok := h.reg.Begin(bg, h.reg.Registered()); !ok {
+				t.Error("Begin refused the new registration")
+			} else {
+				done2()
+			}
+		})
+	}
+}
