@@ -124,6 +124,19 @@ make ci      # gofmt check, go vet, golangci-lint, go test -race
 make test
 ```
 
+### OCPI compliance suite
+
+```sh
+make compliance
+```
+
+Starts `cpms run`, the charger simulator and a strict mock eMSP together and drives OCPI
+scenarios end to end; it fails on any request or response of cpms that breaks the OCPI 2.3.0
+specification (headers, envelope, status codes, pagination, every object field, the rules
+between messages). It proves cpms speaks OCPI correctly on its own, without a real partner.
+`make ci` runs it too. More in
+[OCPI compliance](https://wolffseb.github.io/headless-csms/compliance/).
+
 More in [Development](https://wolffseb.github.io/headless-csms/development/). The original
 plan is in [docs/ROADMAP.md](docs/ROADMAP.md), ideas that are not planned in the
 [idea fridge](docs/IDEAS.md).
