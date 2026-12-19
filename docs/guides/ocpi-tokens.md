@@ -4,8 +4,8 @@ The partner (the eMSP) owns the cards its drivers use, and tells cpms about them
 [Tokens module](https://github.com/ocpi/ocpi/blob/release-2.3.0-bugfixes/mod_tokens.asciidoc).
 cpms keeps what it is sent and uses it at the station: a card the partner has whitelisted
 starts a session without anybody being asked, and the session names the card as its
-`cdr_token`. This page is the **Receiver** interface, with cpms as the CPO. The other half,
-asking the partner in real time about a card it has not whitelisted, is described under
+`cdr_token`. This is the **Receiver** interface, with cpms as the CPO. The other half, asking the
+partner in real time about a card it has not whitelisted, is
 [Real-time authorization](#real-time-authorization).
 
 ```mermaid
@@ -110,9 +110,9 @@ An OCPP `idTag` is matched with the `uid` of an **`RFID`** Token, without regard
 | `ALLOWED_OFFLINE` | Real-time authorization is required, unless the partner cannot be reached | Real-time authorization is required |
 | `NEVER` | Real-time authorization only | Real-time authorization only |
 
-This build has no real-time authorization yet, so the last two rows are **refused** (the
-station is told `Invalid`): the spec forbids whitelisting them, and the stricter reading is
-not to accept on doubt. The accepted answer has no `expiryDate`, as for a configured tag.
+The last two rows are never accepted from the whitelist: the spec forbids it. They go to
+[real-time authorization](#real-time-authorization), and are refused if that does not allow
+them. The accepted answer has no `expiryDate`, as for a configured tag.
 
 !!! note "A choice where the spec is silent"
     For a token that is `valid: false` and whitelisted `ALWAYS` the spec says both that cpms
@@ -139,11 +139,95 @@ A tag cpms accepts for another reason that is also a pushed token names it the s
 
 ## Real-time authorization
 
-Not built yet: a station that taps a card the partner has not whitelisted is refused.
+A card nobody here vouches for is asked about at the partner, while the station waits. This is
+the **Sender** interface of the Tokens module, and cpms is its client:
+
+```
+POST {partner's tokens SENDER url}/{token_uid}/authorize?type=RFID
+Authorization: Token <base64 of TOKEN_B>
+OCPI-from-country-code: DE      OCPI-to-country-code: NL
+OCPI-from-party-id: EXA         OCPI-to-party-id: ABC
+
+{ "location_id": "SITE-01", "evse_uids": ["ALP-HYC-001-1"] }
+```
+
+It is made for an OCPP `Authorize`, and for a `StartTransaction` whose tag is not otherwise
+accepted. "Otherwise accepted" is a configured tag, a reservation's tag, a `START_SESSION`'s,
+a whitelisted pushed token (above), or a card the partner has just allowed.
+
+The body is the spec's `LocationReferences`. A `StartTransaction` names its connector, so
+`evse_uids` is that EVSE. OCPP 1.6's `Authorize` names none, so `evse_uids` lists **every EVSE of
+the station the request came from**: the card will be used at one of them. An answer that names
+a different location, or only other EVSEs, is not permission and counts as a no.
+
+| The partner answers | The station is told |
+|---|---|
+| `allowed: ALLOWED` | `Accepted`, with an `expiryDate` two minutes ahead |
+| `BLOCKED`, `EXPIRED`, `NO_CREDIT`, `NOT_ALLOWED`, or a value cpms does not know | `Invalid` |
+| HTTP `404` or `2004` (unknown token), `2002`, any other 4xx | `Invalid` |
+| No answer: refused connection, no answer within `ocpi.authorize_timeout`, HTTP 5xx, `3xxx` | `Invalid`, except for `ALLOWED_OFFLINE` (below) |
+| An answer that cannot be used (no `allowed`, no `data`) | `Invalid` |
+| An answer for another token, or ALLOWED for another location or other EVSEs | `Invalid` |
+| No partner registered, or one that lists no tokens `SENDER` endpoint | `Invalid`, as before |
+
+The mapping of every refusal to `Invalid` is the one ENG-808 asks for. A station cannot tell a
+blocked card from an unknown one; telling it `Blocked` or `Expired` would be a small step on
+top of this.
+
+The `ALLOWED` is held for **two minutes**: the `StartTransaction` that follows the `Authorize`
+is let through without a second request, and the session it starts has what the answer said:
+
+- `cdr_token` is the answer's `token` (`country_code`, `party_id`, `uid`, `type`, `contract_id`).
+  An answer without one, or with an incomplete one, falls back to the token the partner pushed
+  for the card, if it did.
+- `auth_method` is `AUTH_REQUEST`.
+- `authorization_reference` is the answer's, if it gave one. Nothing depends on one: a partner
+  that returns none (Fryte's eMSP does not) gets sessions without. A reference that is not a
+  `CiString(36)` is dropped, and the card is still let in. A later answer replaces an earlier
+  one ("the last given value SHALL be used").
+
+### What is asked about
+
+The Token's `whitelist` decides whether cpms may ask or must (see the table above):
+
+| Pushed token | Asked? |
+|---|---|
+| none (a card the partner never pushed) | yes |
+| `ALWAYS`, `valid: true` | no, accepted from the whitelist |
+| `ALWAYS`, `valid: false` | no, refused: real-time authorization is not allowed for it |
+| `ALLOWED`, `valid: true` | no, accepted from the whitelist (cpms chooses) |
+| `ALLOWED`, `valid: false` | yes: "the state of the Token might have changed" |
+| `ALLOWED_OFFLINE`, `NEVER`, valid or not | yes, every time ("SHALL do a real-time authorization") |
+
+A **valid `ALLOWED_OFFLINE`** token is accepted when the partner cannot be reached, which is the
+one case of accepting without an answer, and the spec's: "when the CPO cannot get a response
+from the eMSP ... the CPO shall allow this Token to be used". "Cannot be reached" is a refused
+connection, a timeout, an HTTP 5xx or a `3xxx` answer; a partner that answers "no" is not
+away, and neither is one that lists no tokens `SENDER` endpoint. Such a session carries the
+pushed token with `auth_method` `WHITELIST`, since nobody answered.
+
+### The wait
+
+The partner is asked for at most **`ocpi.authorize_timeout`** (default 5 s, at most 20 s), well
+under the 30 s or more a station waits for an `Authorize.conf`, so a station always gets an
+answer. The wait holds that one station's next message only (cpms handles one message at a
+time per connection, to keep their order); other stations, core and the OCPI server go on, and
+no lock is held while the partner is asked.
+
+### A refused `StartTransaction`
+
+OCPP 1.6 has the CSMS give the station a `transactionId` whatever it says about the tag, and a
+station with `StopTransactionOnInvalidId` ends the transaction again with a `StopTransaction`
+of reason `DeAuthorized` (§3.5.4). cpms gives a refused start a real id, records it as a
+transaction that never ran (closed, refused, no [Session](ocpi-sessions.md) and so no CDR), and
+matches the station's `StopTransaction` to it. Before, it answered `transactionId: 0`, so every
+refused start shared one id and the stop was logged as unknown. A charge point keeps the last
+100 refused transactions in memory, for matching.
 
 ## Not done
 
 - The Tokens **sender** interface (cpms asking the partner for its whole list with `GET`).
+- The answer's `info` (a `DisplayText` for the driver) is ignored: OCPP 1.6 has nowhere to show it.
 - Tokens of other types than `RFID` are stored, but never matched with an OCPP `idTag`: an
   `APP_USER` token starts a session through a `START_SESSION` command.
 - `group_id` (OCPP `parentIdTag`) is stored and not used.
