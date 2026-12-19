@@ -253,7 +253,7 @@ func (e *EMSP) checkRequest(in *inbound) bool {
 		}
 	}
 
-	e.checkRoutingHeaders(in.module, in.call, DirRequest, r.Header, "request")
+	e.checkRoutingHeaders(in.module, in.call, DirRequest, r.Header, "request", true)
 
 	token, err := decodeAuthorization(r.Header.Get("Authorization"))
 	if err != nil {
@@ -288,7 +288,12 @@ func (e *EMSP) checkRequest(in *inbound) bool {
 // connection between two parties that both have only one OCPI party and role
 // implemented". The mock takes the stricter reading of the SHALL: a CPO does
 // not know whether its counterparty is a platform, so it always sends them.
-func (e *EMSP) checkRoutingHeaders(module, call string, dir Direction, h http.Header, what string) {
+//
+// A response's TO headers name the requesting party. When the mock's own
+// request named none (it calls before it knows the CPO, as in an
+// unauthorized request before registration), the CPO cannot know whom to
+// address, and only the FROM headers are required: the mock's reading.
+func (e *EMSP) checkRoutingHeaders(module, call string, dir Direction, h http.Header, what string, requesterNamed bool) {
 	record := func(rule, ref, value string) {
 		e.record(Violation{Kind: Broken, Direction: dir, Module: module, Call: call, Rule: rule, Ref: ref, Value: value})
 	}
@@ -306,8 +311,12 @@ func (e *EMSP) checkRoutingHeaders(module, call string, dir Direction, h http.He
 	// Receiving-party, FROM: Requesting-party", "Direct response ... TO:
 	// Requesting-party, FROM: Receiving-party".
 	fromCC, fromPID, toCC, toPID := HeaderFromCountryCode, HeaderFromPartyID, HeaderToCountryCode, HeaderToPartyID
+	required := routingHeaders
+	if !requesterNamed {
+		required = []string{HeaderFromPartyID, HeaderFromCountryCode}
+	}
 	missing := false
-	for _, name := range routingHeaders {
+	for _, name := range required {
 		if h.Get(name) == "" {
 			missing = true
 			record(fmt.Sprintf("%s is missing from a %s of the Functional Module %s", name, what, module), refRouting, "")
@@ -316,7 +325,7 @@ func (e *EMSP) checkRoutingHeaders(module, call string, dir Direction, h http.He
 	if missing {
 		return
 	}
-	for _, name := range routingHeaders {
+	for _, name := range required {
 		v := h.Get(name)
 		limit := 3
 		if strings.HasSuffix(name, "country-code") {
@@ -326,10 +335,12 @@ func (e *EMSP) checkRoutingHeaders(module, call string, dir Direction, h http.He
 			record(fmt.Sprintf("%s is a CiString(%d)", name, limit), refRouting, v)
 		}
 	}
-	if !strings.EqualFold(h.Get(toCC), cc) || !strings.EqualFold(h.Get(toPID), pid) {
+	if requesterNamed && (!strings.EqualFold(h.Get(toCC), cc) || !strings.EqualFold(h.Get(toPID), pid)) {
 		record(fmt.Sprintf("the TO headers of a %s must name the mock's party %s*%s", what, cc, pid), refRoutingP2P, h.Get(toCC)+"*"+h.Get(toPID))
 	}
-	if !e.isCPOParty(h.Get(fromCC), h.Get(fromPID)) {
+	// The CPO's parties are known from its credentials; before that the
+	// FROM headers cannot be checked against them.
+	if len(e.CPORoles()) > 0 && !e.isCPOParty(h.Get(fromCC), h.Get(fromPID)) {
 		record(fmt.Sprintf("the FROM headers of a %s must name one of the CPO's CredentialsRoles", what), refRoutingP2P, h.Get(fromCC)+"*"+h.Get(fromPID))
 	}
 }

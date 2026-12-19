@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,22 +29,27 @@ const (
 	lastPort  = 19949
 )
 
-var nextPort atomic.Int32
+// portPairs hands out the range as pairs (OCPP, OCPI). A rig gives its pair
+// back when cpms run has stopped, so -count=N and later scenarios reuse them.
+var portPairs = func() chan int {
+	ch := make(chan int, (lastPort-firstPort+1)/2)
+	for p := firstPort; p+1 <= lastPort; p += 2 {
+		ch <- p
+	}
+	return ch
+}()
 
-func init() { nextPort.Store(firstPort) }
-
-// takePorts hands out n consecutive ports of the suite's range.
-func takePorts(t *testing.T, n int) []int {
+// takePorts takes a pair of the suite's ports, waiting for one to be given
+// back if all are in use.
+func takePorts(t *testing.T) (ocpp, ocpi int) {
 	t.Helper()
-	end := int(nextPort.Add(int32(n)))
-	if end-1 > lastPort {
-		t.Fatalf("the compliance suite ran out of ports (%d-%d); give new scenarios their ports by sharing rigs or widen the range", firstPort, lastPort)
+	select {
+	case p := <-portPairs:
+		return p, p + 1
+	case <-time.After(30 * time.Second):
+		t.Fatalf("no free port pair in %d-%d after 30s", firstPort, lastPort)
+		return 0, 0
 	}
-	ports := make([]int, n)
-	for i := range ports {
-		ports[i] = end - n + i
-	}
-	return ports
 }
 
 // Values of the rig's cpms config. They are made up; nothing here is a real
@@ -104,12 +108,12 @@ type rig struct {
 // and nothing is registered yet: see connectCharger and register.
 func newRig(t *testing.T, opts ...func(*rigOptions)) *rig {
 	t.Helper()
-	o := rigOptions{evses: 2, staticTokenC: true}
+	o := rigOptions{evses: 2}
 	for _, fn := range opts {
 		fn(&o)
 	}
-	ports := takePorts(t, 2)
-	r := &rig{t: t, opts: o, ocppPort: ports[0], ocpiPort: ports[1], dir: t.TempDir()}
+	ocppPort, ocpiPort := takePorts(t)
+	r := &rig{t: t, opts: o, ocppPort: ocppPort, ocpiPort: ocpiPort, dir: t.TempDir()}
 
 	m, err := emsp.New(o.emsp)
 	if err != nil {
@@ -121,6 +125,8 @@ func newRig(t *testing.T, opts ...func(*rigOptions)) *rig {
 	t.Cleanup(func() {
 		m.RequireNoViolations(t)
 		m.Close()
+		// cpms run has stopped (its cleanup ran first): the ports are free.
+		portPairs <- ocppPort
 	})
 
 	// Unix socket paths are short on macOS; t.TempDir() is not.

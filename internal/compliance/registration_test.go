@@ -245,4 +245,41 @@ func TestScenarioLocations(t *testing.T) {
 	if u.CountryCode != cpoCountry || u.PartyID != cpoParty || u.LocationID != locationID {
 		t.Errorf("PATCH URL names %s/%s/%s", u.CountryCode, u.PartyID, u.LocationID)
 	}
+	// And back when the session ends; the mock checks last_updated does not
+	// go back between the two.
+	r.stopLocal(1)
+	m.WaitForLocationUpdate(t, 0, func(u emsp.LocationUpdate) bool {
+		return u.EVSEUID == evseUID(1) && u.Body["status"] == "AVAILABLE"
+	})
+}
+
+// The deviation, tested the other way: with ocpi.token_c set, cpms hands out
+// that token on every POST and PUT, which credentials.asciidoc § POST Method
+// and § PUT Method forbid ("the server must generate a new credentials
+// token"). The mock records exactly that, once per handshake that reused it,
+// and nothing else.
+func TestScenarioRegistrationStaticTokenC(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, func(o *rigOptions) { o.staticTokenC = true })
+	m := r.emsp
+	r.register()
+	if m.TokenC() != rigTokenC {
+		t.Fatalf("TOKEN_C = %q, want the configured one", m.TokenC())
+	}
+	if resp, err := m.UpdateCredentials(ctx(t)); err != nil || resp.StatusCode != 1000 {
+		t.Fatalf("PUT: %v %+v", err, resp)
+	}
+	if resp, err := m.Unregister(ctx(t)); err != nil || resp.StatusCode != 1000 {
+		t.Fatalf("DELETE: %v %+v", err, resp)
+	}
+	r.register()
+	got := m.Consume(func(emsp.Violation) bool { return true })
+	if len(got) != 2 {
+		t.Fatalf("want two violations (PUT, second POST), got %d: %v", len(got), got)
+	}
+	for i, ref := range []string{"credentials.asciidoc § PUT Method", "credentials.asciidoc § POST Method"} {
+		if got[i].Ref != ref || !strings.Contains(got[i].Rule, "must generate a new credentials token") {
+			t.Errorf("violation %d = %s, want the reused token under %s", i, got[i], ref)
+		}
+	}
 }

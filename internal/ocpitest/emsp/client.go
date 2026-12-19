@@ -139,7 +139,7 @@ func (e *EMSP) Call(ctx context.Context, cs CallSpec) (*Response, error) {
 		e.checkPage(c, cs, out)
 	}
 	c.commit()
-	e.checkRoutingHeaders(cs.Module, call, DirResponse, resp.Header, "response")
+	e.checkRoutingHeaders(cs.Module, call, DirResponse, resp.Header, "response", req.Header.Get(HeaderFromPartyID) != "")
 	code := 0
 	if out != nil {
 		code = out.StatusCode

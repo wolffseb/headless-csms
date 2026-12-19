@@ -556,3 +556,28 @@ func TestUnregisterByTheCPO(t *testing.T) {
 	}
 	expectViolations(t, m, "end any automated communication")
 }
+
+// A call the mock makes before it knows the CPO's party carries no routing
+// headers, so the answer cannot name the mock: only its FROM is required.
+func TestRoutingOfAnAnswerToAnUnnamedRequest(t *testing.T) {
+	t.Parallel()
+	m, err := emsp.New(emsp.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	cpo := newFakeCPO(t)
+	// The fake answers 401 for locations with FROM DE*EXA and TO echoed from
+	// the request, which here is empty.
+	resp, err := m.Call(context.Background(), emsp.CallSpec{Module: emsp.ModLocations, Method: http.MethodGet,
+		URL: cpo.srv.URL + "/ocpi/2.3.0/locations", Token: "x", AllowHTTP: []int{http.StatusUnauthorized}})
+	if err != nil || resp.HTTPStatus != 401 {
+		t.Fatal(err, resp)
+	}
+	// Not registered, the mock knows no CPO party to check FROM against.
+	m.RequireNoViolations(t)
+	cpo.set(func(f *fakeCPO) { f.noRoutingHeaders = true })
+	_, _ = m.Call(context.Background(), emsp.CallSpec{Module: emsp.ModLocations, Method: http.MethodGet,
+		URL: cpo.srv.URL + "/ocpi/2.3.0/locations", Token: "x", AllowHTTP: []int{http.StatusUnauthorized}})
+	expectViolations(t, m, "OCPI-from-party-id is missing", "OCPI-from-country-code is missing")
+}
