@@ -475,6 +475,16 @@ func TestARefusedCommandsReferenceIsNotTheSessions(t *testing.T) {
 	m.RequireNoViolations(t)
 	put("ref-B")
 	expectViolations(t, m, `authorization_reference SHALL be "ref-A"`)
+
+	// TIMEOUT says nothing about whether the station did it (a reservation
+	// answered too late is held all the same): either reference may be right.
+	third := start("ref-C")
+	send(t, m, cpoRequest{method: http.MethodPost, path: "/2.3.0/commands/START_SESSION/" + third, body: map[string]any{"result": "TIMEOUT"}})
+	put("ref-C")
+	put("ref-A")
+	m.RequireNoViolations(t)
+	put("ref-B")
+	expectViolations(t, m, `authorization_reference SHALL be "ref-C"`)
 }
 
 func TestCommandResults(t *testing.T) {

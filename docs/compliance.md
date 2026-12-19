@@ -108,10 +108,12 @@ Where the specification leaves room, the mock takes the stricter reading:
   provokes (`CallSpec.AllowHTTP`); the mock also rejects a 400 for valid JSON even where it allowed 400.
   A 405 for a method a Functional Module does not have, a 404 for a path that is no endpoint and a
   413 for a body over the size cap are readings (the specification does not say), and cpms takes them.
-- A START_SESSION or RESERVE_NOW whose command the CPO turned down (a CommandResponse that is not
-  `ACCEPTED`, or a first result that is not, such as `EVSE_OCCUPIED`) starts no Session, so its
+- A START_SESSION or RESERVE_NOW that did not take effect (a CommandResponse that is not `ACCEPTED`,
+  or a first result such as `EVSE_OCCUPIED` or `REJECTED`) starts no Session, so its
   `authorization_reference` is not one "relevant to this Session". Until the result has arrived,
-  the reference before it is accepted as well as the new one.
+  or when it is `TIMEOUT` or `FAILED` (which say nothing about whether the station did it: a
+  reservation answered too late is held all the same), the reference before it is accepted as
+  well as the new one.
 - A Session with status `RESERVATION` ("charging has not yet started") has no energy and no
   charging periods, and a session that has left it does not come back. The Reservation section says
   `RESERVED`, which is not a `SessionStatus`; the enum's `RESERVATION` is the one taken.

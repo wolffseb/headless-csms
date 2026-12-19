@@ -88,8 +88,9 @@ type authRef struct {
 	cmd *CommandRecord
 }
 
-// refused reports whether the command the reference came with was turned
-// down, by the CPO's response or by its first result: the reference then
+// refused reports whether the command the reference came with did not take
+// effect: the CPO's response was not ACCEPTED, or its first result says the
+// station did not do it (REJECTED, EVSE_OCCUPIED, ...). The reference then
 // belongs to no Session ("relevant to this Session", mod_sessions.asciidoc,
 // Session object, authorization_reference). Call with the mock's lock held.
 func (a authRef) refused() bool {
@@ -99,13 +100,30 @@ func (a authRef) refused() bool {
 	if a.cmd.Response != nil && a.cmd.Response["result"] != "ACCEPTED" {
 		return true
 	}
-	return len(a.cmd.Results) > 0 && a.cmd.Results[0]["result"] != "ACCEPTED"
+	if len(a.cmd.Results) == 0 {
+		return false
+	}
+	switch a.cmd.Results[0]["result"] {
+	case "ACCEPTED", "TIMEOUT", "FAILED":
+		// TIMEOUT and FAILED say nothing about whether the station did it.
+		return false
+	}
+	return true
 }
 
-// pending reports whether the command's outcome is not known yet. Call with
-// the mock's lock held.
+// pending reports whether it is not known whether the command took effect: its
+// result has not arrived, or it was TIMEOUT or FAILED (a reservation the
+// station answered too late is held all the same). Either this reference or
+// the one before it may then be the Session's. Call with the mock's lock held.
 func (a authRef) pending() bool {
-	return a.cmd != nil && len(a.cmd.Results) == 0
+	if a.cmd == nil {
+		return false
+	}
+	if len(a.cmd.Results) == 0 {
+		return true
+	}
+	r := a.cmd.Results[0]["result"]
+	return r == "TIMEOUT" || r == "FAILED"
 }
 
 type store struct {
