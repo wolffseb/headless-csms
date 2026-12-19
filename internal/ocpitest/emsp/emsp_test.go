@@ -638,3 +638,16 @@ func TestPullChecksDateFromOnMilliseconds(t *testing.T) {
 	// a third violation, besides L1 and L2.
 	expectViolations(t, m, "last_updated before date_from", "last_updated before date_from", "must keep the filter date_from")
 }
+
+// X-Total-Count is "the total number of objects available ... that match the
+// given query": a crawl that ends with fewer than it said is a violation, on
+// top of the page that lacked its Link.
+func TestPullFindsFewerObjectsThanTheTotal(t *testing.T) {
+	t.Parallel()
+	m, cpo := newRegistered(t)
+	cpo.set(func(f *fakeCPO) { f.noNextLink = true })
+	if _, err := m.Pull(context.Background(), emsp.ModLocations, emsp.PullQuery{}); err != nil {
+		t.Fatal(err)
+	}
+	expectViolations(t, m, "no Link to the next page", "X-Total-Count is 3 on every page, but the pages hold 2 objects")
+}

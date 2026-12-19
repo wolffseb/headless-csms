@@ -602,6 +602,12 @@ func (e *EMSP) Pull(ctx context.Context, module string, q PullQuery) ([]map[stri
 		if resp.StatusCode != 1000 {
 			return all, fmt.Errorf("emsp: GET %s: HTTP %d, status_code %d", next, resp.HTTPStatus, resp.StatusCode)
 		}
+		e.mu.Lock()
+		if e.pulled == nil {
+			e.pulled = map[string]int{}
+		}
+		e.pulled[module]++
+		e.mu.Unlock()
 		all = append(all, resp.List()...)
 		totals = append(totals, resp.Header.Get("X-Total-Count"))
 		next = ""
@@ -609,7 +615,7 @@ func (e *EMSP) Pull(ctx context.Context, module string, q PullQuery) ([]map[stri
 			next = m[1]
 		}
 	}
-	e.checkCrawl(module, base, all, totals)
+	e.checkCrawl(module, base, q.Offset, all, totals)
 	return all, nil
 }
 
@@ -617,8 +623,9 @@ func (e *EMSP) Pull(ctx context.Context, module string, q PullQuery) ([]map[stri
 // page shows: "multiple calls to the same URL (including query parameters)
 // result in the same objects being returned by the server", so no object
 // comes twice, and, when X-Total-Count stayed the same on every page (nothing
-// was created meanwhile), it is the number of objects the crawl got.
-func (e *EMSP) checkCrawl(module, base string, all []map[string]any, totals []string) {
+// was created meanwhile), it is the number of objects the crawl got, plus those
+// before the offset it started at.
+func (e *EMSP) checkCrawl(module, base string, offset int, all []map[string]any, totals []string) {
 	c := e.newCheck(DirResponse, module, "GET "+base+" (all pages)")
 	seen := map[string]bool{}
 	for i, o := range all {
@@ -633,8 +640,8 @@ func (e *EMSP) checkCrawl(module, base string, all []map[string]any, totals []st
 		same = same && t == totals[0]
 	}
 	if same {
-		if n, err := strconv.Atoi(totals[0]); err == nil && n != len(all) {
-			c.fail(fmt.Sprintf("X-Total-Count is %d on every page, but the pages hold %d objects", n, len(all)), refPagination, "X-Total-Count", totals[0])
+		if n, err := strconv.Atoi(totals[0]); err == nil && n != offset+len(all) {
+			c.fail(fmt.Sprintf("X-Total-Count is %d on every page, but the pages hold %d objects from offset %d", n, len(all), offset), refPagination, "X-Total-Count", totals[0])
 		}
 	}
 	c.commit()
