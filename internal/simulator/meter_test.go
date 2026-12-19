@@ -464,6 +464,12 @@ type fakeCSMS struct {
 	// startConf, when set, answers the nth StartTransaction (from 1) with
 	// the returned conf instead of the next id and Accepted.
 	startConf func(n int) v16.StartTransactionConf
+	// authorizeStatus, when set, is the idTagInfo status an Authorize for the
+	// given tag is answered with; the default is Accepted.
+	authorizeStatus func(idTag string) string
+	// startGate, when set, holds back the answer to every StartTransaction
+	// until it is closed.
+	startGate chan struct{}
 
 	mu          sync.Mutex
 	boots       int
@@ -560,6 +566,16 @@ func (f *fakeCSMS) serve(ws *websocket.Conn) {
 			}
 			f.mu.Unlock()
 			result = v16.BootNotificationConf{Status: status, Interval: 60, CurrentTime: time.Now().UTC().Format(time.RFC3339)}
+		case v16.ActionAuthorize:
+			var req v16.AuthorizeReq
+			_ = json.Unmarshal(frame[3], &req)
+			status := v16.AuthAccepted
+			f.mu.Lock()
+			if f.authorizeStatus != nil {
+				status = f.authorizeStatus(req.IDTag)
+			}
+			f.mu.Unlock()
+			result = v16.AuthorizeConf{IDTagInfo: v16.IDTagInfo{Status: status}}
 		case v16.ActionStartTransaction:
 			// Each session gets its own id, counting up from txID.
 			conf := v16.StartTransactionConf{TransactionID: f.txID + n - 1, IDTagInfo: v16.IDTagInfo{Status: v16.AuthAccepted}}
@@ -571,9 +587,18 @@ func (f *fakeCSMS) serve(ws *websocket.Conn) {
 			result = conf
 		}
 
+		var gate chan struct{}
+		if action == v16.ActionStartTransaction {
+			f.mu.Lock()
+			gate = f.startGate
+			f.mu.Unlock()
+		}
 		replies.Add(1)
 		go func() {
 			defer replies.Done()
+			if gate != nil {
+				<-gate
+			}
 			time.Sleep(f.delay)
 			out, _ := json.Marshal([]any{3, id, result})
 			if code != "" {

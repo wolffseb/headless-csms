@@ -310,7 +310,16 @@ type connector struct {
 	// reservedTag is the idTag the reservation was made for. parentIdTag is
 	// not modelled; idTags compare case-insensitively (IdToken is a CiString).
 	reservedTag string
-	meter       meter
+	// idTag is the tag the running session was started with; it is what a
+	// driver presenting a tag to stop must match (see StopWithTag).
+	idTag string
+	// starting is set from the moment the station has committed to starting a
+	// session here (an accepted RemoteStartTransaction, or a local start that
+	// is authorizing) until the session is open, or has failed to open. A
+	// connector in that window is not free: it answers a second start with
+	// Rejected and a ReserveNow with Occupied.
+	starting bool
+	meter    meter
 	// stopMeter is closed to end the MeterValues stream of the running
 	// transaction. It is nil while no stream runs.
 	stopMeter chan struct{}
@@ -363,6 +372,9 @@ type Simulator struct {
 	// nextLocalID is the placeholder id for the next session, counting down
 	// from -1 so that it can never be mistaken for one the CSMS assigned.
 	nextLocalID int
+	// settle is commandSettle; internal tests widen it to hold a command's
+	// side effect back.
+	settle time.Duration
 
 	// callMu keeps at most one CALL of ours outstanding, as OCPP-J requires
 	// of each direction. Heartbeats, status reports, transactions and meter
@@ -404,6 +416,7 @@ func New(opts Options) (*Simulator, error) {
 		meterChanged:     make(chan struct{}),
 		queueChanged:     make(chan struct{}),
 		nextLocalID:      -1,
+		settle:           commandSettle,
 	}
 	for i := 1; i <= opts.Connectors; i++ {
 		s.connectors[i] = &connector{status: v16.StatusAvailable}
