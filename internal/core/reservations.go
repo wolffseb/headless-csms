@@ -272,6 +272,9 @@ func (s *Service) ActivateReservation(id int) (Reservation, bool) {
 	r.prior = nil
 	s.armLocked(r)
 	out := r.Reservation
+	// The reservation is a Session of its own now (RESERVATION), for a
+	// reservation the eMSP made.
+	sessionEvents := s.openReservationSessionLocked(r)
 	s.mu.Unlock()
 
 	if err := s.persist(); err != nil {
@@ -283,6 +286,7 @@ func (s *Service) ActivateReservation(id int) (Reservation, bool) {
 		EVSEUID: out.EVSEUID, ReservationID: out.ID, IDTag: out.IDTag,
 		Detail: out.ExpiresAt.UTC().Format(time.RFC3339),
 	})
+	s.publishAll(sessionEvents)
 	return out, true
 }
 
@@ -297,7 +301,7 @@ func (s *Service) EndReservation(id int, reason string) (Reservation, bool) {
 		return Reservation{}, false
 	}
 	cancelling := r.Status == ReservationCancelling
-	event := s.endLocked(r, reason)
+	events := s.endLocked(r, reason)
 	s.mu.Unlock()
 
 	if cancelling {
@@ -305,7 +309,7 @@ func (s *Service) EndReservation(id int, reason string) (Reservation, bool) {
 		return r.Reservation, true
 	}
 	s.persistOrLog("ended reservation", id)
-	s.bus.publish(event)
+	s.publishAll(events)
 	return r.Reservation, true
 }
 
@@ -347,24 +351,28 @@ func (s *Service) ActiveReservation(evseUID string) (Reservation, bool) {
 	return r.Reservation, true
 }
 
-// endLocked removes a reservation and returns the event to publish once the
-// lock is released.
+// endLocked removes a reservation and returns the events to publish once the
+// lock is released: that it ended, and the change to its Session, which is
+// completed unless a transaction consumed the reservation.
 //
 // The event carries the reservation's response URL only if it was active: the
 // partner has heard that it holds one, so the end is news for it. A
 // reservation that ends while still pending (a ReserveNow that failed, or a
 // replacement that did) is reported through the command's own result.
-func (s *Service) endLocked(r *reservation, reason string) Event {
+func (s *Service) endLocked(r *reservation, reason string) []Event {
 	r.stopTimer()
 	delete(s.reservations, r.ID)
 	e := Event{
 		Kind: EventReservationEnded, At: s.now(), ChargePointID: r.ChargePointID,
 		EVSEUID: r.EVSEUID, ReservationID: r.ID, IDTag: r.IDTag, Detail: reason,
 	}
+	events := []Event{e}
 	if r.Status == ReservationActive {
 		e.ResponseURL, e.ResponseRegistration = r.ResponseURL, r.ResponseRegistration
+		events = []Event{e}
+		events = append(events, s.endReservationSessionLocked(r, reason)...)
 	}
-	return e
+	return events
 }
 
 // armLocked schedules a reservation's expiry.
@@ -387,11 +395,11 @@ func (s *Service) expire(id int, expiresAt time.Time) {
 		s.mu.Unlock()
 		return
 	}
-	event := s.endLocked(r, ReservationExpired)
+	events := s.endLocked(r, ReservationExpired)
 	s.mu.Unlock()
 
 	s.persistOrLog("expired reservation", id)
-	s.bus.publish(event)
+	s.publishAll(events)
 }
 
 func (s *Service) reservationOnLocked(evseUID string) *reservation {

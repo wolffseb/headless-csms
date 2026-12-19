@@ -312,6 +312,20 @@ func (e *EMSP) checkSessionUpdate(c *check, prev, next map[string]any) {
 		}
 		monotonic(c, prev, next, "Session")
 	}
+	// RESERVATION: "The session is started due to a reservation, charging has
+	// not yet started." So no energy and no charging periods yet, and a session
+	// that has left it (ACTIVE, COMPLETED) is not a reservation again.
+	if next["status"] == "RESERVATION" {
+		if kwh, ok := ocpischema.NumberValue(next["kwh"]); ok && kwh != 0 {
+			c.fail("a RESERVATION Session has kwh: charging has not yet started", refSessionStatus, "kwh", next["kwh"])
+		}
+		if periods, _ := next["charging_periods"].([]any); len(periods) > 0 {
+			c.fail("a RESERVATION Session has charging periods: charging has not yet started", refSessionStatus, "charging_periods", len(periods))
+		}
+		if prev != nil && prev["status"] != "RESERVATION" {
+			c.fail(fmt.Sprintf("a Session went back to RESERVATION from %v: charging has already started or the session is over", prev["status"]), refSessionStatus, "status", next["status"])
+		}
+	}
 	if next["status"] == "COMPLETED" {
 		// kwh: "How many kWh were charged"; ENERGY: "Total amount of energy
 		// (dis-)charged during this ChargingPeriod: defined in kWh". When the

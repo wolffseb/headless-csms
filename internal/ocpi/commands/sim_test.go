@@ -371,7 +371,7 @@ func TestReserveNowHandsItsTokenAndReferenceToTheRedeemingSession(t *testing.T) 
 		t.Fatal(err)
 	}
 	eventually(t, "a transaction on EVSE-A1", func() bool { return len(s.core.ActiveTransactions("EVSE-A1")) == 1 })
-	se, ok := s.core.Session(s.core.ActiveTransactions("EVSE-A1")[0].ID)
+	se, ok := s.core.SessionOfTransaction(cpA, s.core.ActiveTransactions("EVSE-A1")[0].ID)
 	if !ok || se.Token == nil || se.Token.ContractID != "NL-ABC-C00012345-X" || se.AuthorizationReference != "ref-RESERVE-1" ||
 		se.AuthMethod != core.AuthCommand {
 		t.Errorf("session = %+v (token %+v), want the reservation's token, ref-RESERVE-1 and COMMAND", se, se.Token)

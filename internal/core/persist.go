@@ -200,6 +200,9 @@ func (s *Service) loadLocked(st state.State) (dropped bool) {
 		// lead to an id being handed out twice.
 		s.nextReservationID = max(s.nextReservationID, r.ID+1)
 	}
+	if s.completeOrphanReservationSessionsLocked() {
+		dropped = true
+	}
 
 	active := make(map[string]bool)
 	for _, t := range st.Transactions {
@@ -298,7 +301,10 @@ func (s *Service) loadSessionsLocked(st state.State, activeTx map[string]restore
 		s.sessionSeq++
 		se.seq = s.sessionSeq
 		s.sessions[se.ID] = se
-		s.sessionByTx[sessionKey(se.ChargePointID, se.TransactionID)] = se.ID
+		// A reservation's session has no transaction (yet, or ever).
+		if se.TransactionID != "" {
+			s.sessionByTx[sessionKey(se.ChargePointID, se.TransactionID)] = se.ID
+		}
 	}
 	for _, se := range s.sessions {
 		if _, running := activeTx[sessionKey(se.ChargePointID, se.TransactionID)]; se.Active() && !running {
@@ -320,6 +326,28 @@ func (s *Service) loadSessionsLocked(st state.State, activeTx map[string]restore
 	before := len(s.sessions)
 	s.pruneSessionsLocked()
 	return changed || len(s.sessions) != before
+}
+
+// completeOrphanReservationSessionsLocked completes the Session of every
+// reservation that is no longer held: it expired while cpms was not running, or
+// was dropped on load, so nothing will end it. Like any reservation that does not
+// become a charging session, it is COMPLETED, at the time of loading, which is
+// when cpms found out.
+func (s *Service) completeOrphanReservationSessionsLocked() (changed bool) {
+	for _, se := range s.sessions {
+		if se.Status != SessionReservation {
+			continue
+		}
+		if n, ok := reservationOfSession(se.ID); ok {
+			if r, held := s.reservations[n]; held && r.Status == ReservationActive {
+				continue
+			}
+		}
+		s.log.Info("completing the session of a reservation that is not held any more", "session_id", se.ID)
+		s.completeReservationSessionLocked(se, s.now())
+		changed = true
+	}
+	return changed
 }
 
 // restoredTx is an active transaction loaded from the state file.

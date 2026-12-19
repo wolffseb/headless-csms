@@ -26,6 +26,7 @@ sequenceDiagram
     C->>P: POST response_url: { result: ACCEPTED }
     St->>C: StatusNotification Reserved
     C->>P: PATCH .../locations/.../{evse_uid} { status: RESERVED }
+    C->>P: PUT .../sessions/.../RES-1 { status: RESERVATION }
 ```
 
 Spec: [Commands module](https://github.com/ocpi/ocpi/blob/release-2.3.0-bugfixes/mod_commands.asciidoc).
@@ -108,6 +109,7 @@ sent to the station or posted to `response_url`:
 | `RESERVE_NOW` for an EVSE with `reservable: false` | 200 | `1000` | `NOT_SUPPORTED` |
 | `RESERVE_NOW` for an EVSE that holds another reservation, or with no `AVAILABLE` EVSE to pick | 200 | `1000` | `REJECTED` |
 | `STOP_SESSION` for a `session_id` that is not an active session | 200 | `1000` | `UNKNOWN_SESSION` |
+| `STOP_SESSION` for the id of a reservation that has not been redeemed | 200 | `1000` | `REJECTED` |
 | A command type cpms does not know (the type is an open enum) | 200 | `1000` | `NOT_SUPPORTED` |
 
 A response that is not `ACCEPTED` has `timeout: 0`: no result is coming.
@@ -229,8 +231,11 @@ A tag that comes from config has no eMSP token, and its session is [not shared](
 
 `session_id` is the `id` of a [Session](ocpi-sessions.md) cpms has pushed to the partner. For
 an OCPP 1.6 station that is the transaction id, the one `cpms status` shows for the running
-session. A `session_id` that is not an active session, including one that has completed,
-gets `UNKNOWN_SESSION` at once.
+session, except for a session that began as a [reservation](ocpi-sessions.md#reservations), which
+keeps the id `RES-n` it was given. A `session_id` that is not an active session, including one
+that has completed, gets `UNKNOWN_SESSION` at once. The id of a reservation that nobody has
+redeemed is a Session, but there is nothing charging: it is `REJECTED`, and
+`CANCEL_RESERVATION` is how it ends.
 
 ## `authorization_reference` and the token
 

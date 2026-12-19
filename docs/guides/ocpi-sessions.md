@@ -84,6 +84,10 @@ across the location. If another session already has it (a station that chooses i
 the charge point id goes in front, and if that is not a valid `CiString(36)` either, a hash
 of both is used. `STOP_SESSION` takes this id.
 
+A session that began as a [reservation](#reservations) keeps the id it was given then, `RES-` and
+cpms's reservation number (`RES-4`), also after a transaction redeems it: it is one Session
+object, and `STOP_SESSION` takes that id. The transaction id is not its id.
+
 !!! warning "Deleting `state.json`"
     The transaction counter lives in `state.json`. A cpms that starts with no state file
     numbers transactions from 1 again, and so reuses session ids the partner already has.
@@ -144,11 +148,53 @@ So **such a session is recorded and not sent**, and `cpms` logs it at debug leve
 goes for a session on an EVSE that is not in config, and for one whose command's token lacked
 `country_code`, `party_id`, `type` or `contract_id`.
 
+## Reservations
+
+A `RESERVE_NOW` the station accepts is a Session of its own with status **`RESERVATION`**,
+pushed to the partner like any other:
+
+> A successful reservation will result in a new `Session` object being created by the CPO.
+> (mod_commands.asciidoc, ReserveNow object)
+>
+> When a EV driver makes a Reservation for a Charge Point/EVSE, the Sender SHALL create a new
+> Session object with `status` = `RESERVED`. When the Push model is used, the CPO SHALL push the
+> new Session object to the Receiver. (mod_sessions.asciidoc, Reservation)
+
+The text says `RESERVED`, which is no value of the `SessionStatus` enum; the enum's `RESERVATION`
+("The session is started due to a reservation, charging has not yet started") is the one cpms
+uses.
+
+| When | The Session |
+|---|---|
+| The station accepts the `RESERVE_NOW` | A `PUT`: `status` `RESERVATION`, id `RES-n`, `cdr_token`, `auth_method` `COMMAND` and `authorization_reference` of the command, the reserved EVSE, `kwh` 0, no periods, `start_date_time` the time cpms created it. |
+| The same `reservation_id` is sent again | The same Session. It is sent again only if its token or reference changed. |
+| The reserved token starts a session on the EVSE | The **same** Session goes on: `PATCH` with `status` `ACTIVE` and `start_date_time` moved to when it became active. It charges and completes like any session, under its id. |
+| `CANCEL_RESERVATION`, the reservation expires, or another tag starts on the EVSE | `PATCH` with `status` `COMPLETED`, `end_date_time`, no energy: "When a reservation does not result in a charging session, the Session object `status` SHALL be set to: `COMPLETED`." |
+
+"When a reservation results in a charging session for the same `Token`, the Session object
+`status` [is set] to: `ACTIVE`" is the specification's own sentence; that it is the **same** Session
+object, with the same id, is how cpms reads it (a Session has one `id`, and the reservation has none
+of the transaction's). `start_date_time` is "the timestamp when the session became ACTIVE in the
+Charge Point" and, "when a Session goes from PENDING to ACTIVE", is updated to that moment; cpms
+does the same for RESERVATION, a status that has not started charging either. A station that
+stamps the start before the reservation (a slow clock, whole seconds) does not move it back: the
+start is never before the reservation's.
+
+An unused reservation has **no CDR**. "A CDR might be created even if no energy was transferred
+to the EV, just for the costs of the reservation" and "An unused Reservation of a Charge Point/EVSE
+MAY result in cost being made, thus also a CDR" make it optional, and the one static
+[tariff](ocpi-cdrs.md#the-tariff) prices no reservation. A reservation that was redeemed has the
+CDR of its charging session, with the Session's id.
+
+A reservation made at the terminal or with `cpms reserve` has no eMSP token, so, like any session
+of such a tag, it has no Session and nothing is sent.
+
 ## When it sends
 
 | Event | Result |
 |---|---|
-| A transaction starts | A `PUT` of the whole session, after `ocpi.push.debounce`. |
+| A reservation is accepted | A `PUT` of the [Session with status `RESERVATION`](#reservations). |
+| A transaction starts | A `PUT` of the whole session, after `ocpi.push.debounce`; for a redeemed reservation a `PATCH` to `ACTIVE`. |
 | Meter readings arrive | One `PATCH` per debounce window, with the new periods and the `kwh` of the last. |
 | The transaction stops | A `PATCH` with `status: COMPLETED`, `end_date_time`, the final `kwh` and the last period. |
 | Another transaction starts on the same connector | The old session completes with the energy its readings showed (nothing closed it, so that is a lower bound), at the new start. |
@@ -238,9 +284,9 @@ does not have (the specification names no other answer for that). A body that is
 
 ## Not done
 
-- `status` is `ACTIVE` or `COMPLETED`. OCPI's `PENDING`, `RESERVATION` and `INVALID` are not
-  used: a session exists from the OCPP `StartTransaction`. In particular a
-  **reservation does not create a Session** (`RESERVATION`), which the spec says a sender
-  SHALL do: a reservation is not a transaction, and cpms has no session object before one.
+- `status` is `RESERVATION` (a [reservation](#reservations)), `ACTIVE` or `COMPLETED`. OCPI's
+  `PENDING` and `INVALID` are not used: a charging session exists from the OCPP
+  `StartTransaction`, and cpms has no way to declare one invalid.
+- A CDR for an unused reservation (the specification says it MAY be made).
 - `total_cost` (it is in the [CDR](ocpi-cdrs.md) that follows), `meter_id`, and charging preferences (the `PUT` is [answered](#charging-preferences), with `404`, because no EVSE has the capability).
 - `cpms status` does not show the session push.

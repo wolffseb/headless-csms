@@ -76,6 +76,17 @@ func (r *sessionRig) session(t *testing.T, id string) core.Session {
 	return se
 }
 
+// sessionOfTx is the session of a transaction: its id is the transaction's
+// unless the session began as a reservation.
+func (r *sessionRig) sessionOfTx(t *testing.T, txID string) core.Session {
+	t.Helper()
+	se, ok := r.svc.SessionOfTransaction(testCP, txID)
+	if !ok {
+		t.Fatalf("no session for transaction %q; have %+v", txID, r.svc.Sessions())
+	}
+	return se
+}
+
 // sumEnergy is the ENERGY of all periods, in kWh.
 func sumEnergy(se core.Session) float64 {
 	var sum float64
@@ -358,7 +369,7 @@ func TestReservationHandsItsTokenAndReferenceToTheSession(t *testing.T) {
 	}
 
 	r2.svc.StartTransaction(testCP, core.TransactionStart{ID: "5", ConnectorID: 1, IDTag: "tag-a", ReservationID: res.ID})
-	se := r2.session(t, "5")
+	se := r2.sessionOfTx(t, "5")
 	if se.Token == nil || *se.Token != tok || se.AuthorizationReference != "auth-ref-R1" || se.AuthMethod != core.AuthCommand || !se.Shareable() {
 		t.Errorf("session = %+v (token %+v), want the reservation's token, reference and COMMAND", se, se.Token)
 	}
@@ -375,7 +386,7 @@ func TestReservationRedeemedWithoutAReservationIDStillCarries(t *testing.T) {
 	})
 	r.svc.ActivateReservation(pending.ID)
 	r.start("5", 1, "TAG-A", 0)
-	if se := r.session(t, "5"); se.AuthorizationReference != "ref" || se.Token == nil {
+	if se := r.sessionOfTx(t, "5"); se.AuthorizationReference != "ref" || se.Token == nil {
 		t.Errorf("session = %+v", se)
 	}
 	// And one that started with another tag is not the reservation's.
@@ -456,7 +467,7 @@ func TestTheLastAuthorizationReferenceWins(t *testing.T) {
 			r.svc.ActivateReservation(p.ID)
 			r.svc.GrantAuthorization(core.Authorization{IDTag: "TAG-A", Method: core.AuthRequest, Reference: tc.grantRef}, time.Minute)
 			r.start("1", 1, "TAG-A", 0)
-			se := r.session(t, "1")
+			se := r.sessionOfTx(t, "1")
 			if se.AuthorizationReference != tc.wantRef || se.AuthMethod != tc.wantMethod || se.Token == nil || *se.Token != emspToken {
 				t.Errorf("session = %+v (token %+v), want ref %q, method %s, and the reservation's token", se, se.Token, tc.wantRef, tc.wantMethod)
 			}

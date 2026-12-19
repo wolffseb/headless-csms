@@ -105,6 +105,7 @@ parties, so cpms's rule is:
 | cpms restarts | Pending CDRs are in `state.json` (version 6, `cdrs`) and are sent again at startup. |
 | A partner registers, or updates its registration | Every pending CDR is sent at once, also one waiting out a backoff. |
 | No registration, or no `cdrs` receiver | Nothing is sent. The CDRs are kept and wait. |
+| A reservation that was never redeemed (cancelled, expired) | **No CDR.** Its [Session](ocpi-sessions.md#reservations) is `COMPLETED` with no energy; a CDR for it is optional in OCPI ("MAY result in cost being made, thus also a CDR"), and the static tariff prices no reservation. |
 | A session without an eMSP token | **It has no CDR.** `cdr_token` needs five fields that cannot be made up, as with the [session push](ocpi-sessions.md#sessions-without-an-emsp-token). The same goes for a session on an EVSE that is not in the config. |
 
 CDRs are kept: every pending one, and the newest 1000 settled ones.

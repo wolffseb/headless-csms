@@ -734,7 +734,7 @@ func (r *rig) checkAll(reqs []request) {
 			}
 			for k := range req.body {
 				switch k {
-				case "kwh", "charging_periods", "status", "end_date_time", "last_updated", "total_cost":
+				case "kwh", "charging_periods", "status", "start_date_time", "end_date_time", "last_updated", "total_cost":
 				default:
 					r.t.Errorf("request %d: PATCH has %q, which is not a field that changes", i, k)
 				}
