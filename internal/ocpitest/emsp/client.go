@@ -215,10 +215,29 @@ func (e *EMSP) checkResponse(c *check, cs CallSpec, req *http.Request, resp *htt
 		// be returned."
 		c.fail(fmt.Sprintf("HTTP %d for a request that reached the OCPI layer: an HTTP error status code MUST NOT be returned", resp.StatusCode), refStatusCodes, "", out.StatusMessage)
 	}
+	// "The transport layer ends after a message is correctly parsed into a
+	// (semantically unvalidated) JSON structure. When a message does not
+	// contain a valid JSON string, the HTTP error 400 - Bad request MUST be
+	// returned." The reverse is the rule above: a 400 for a request that is
+	// valid JSON, or has no body, is an HTTP error for a request that
+	// reached the OCPI layer, even where a scenario allowed 400 for another
+	// request.
+	if resp.StatusCode == http.StatusBadRequest && slices.Contains(cs.AllowHTTP, http.StatusBadRequest) && (cs.Body == nil || validJSONBody(cs.Body)) {
+		c.fail("HTTP 400 for a request whose body is valid JSON (or that has none): the answer is HTTP 200 with an OCPI status code", refStatusCodes, "", out.StatusMessage)
+	}
 	if out.StatusCode == 1000 && cs.Data != nil {
 		e.checkData(c, cs, out.Data)
 	}
 	return out
+}
+
+// validJSONBody reports whether what Call sent as the body is valid JSON.
+// Anything but a []byte is marshalled, so it is.
+func validJSONBody(body any) bool {
+	if b, ok := body.([]byte); ok {
+		return json.Valid(b)
+	}
+	return true
 }
 
 // envelopeSchema is the response format table.

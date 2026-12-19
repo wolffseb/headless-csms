@@ -56,6 +56,7 @@ The [quickstart](quickstart.md) walks through it, output included.
 | OCPI commands (`RESERVE_NOW`, ...) | [Commands module](guides/ocpi-commands.md) | :material-check: |
 | Push sessions to the partner | [OCPI `PUT` and `PATCH`](guides/ocpi-sessions.md) | :material-check: |
 | Take tokens (cards) from the partner | [Tokens module](guides/ocpi-tokens.md) | :material-check: |
+| Send CDRs to the partner | [OCPI `POST`, resend, credit](guides/ocpi-cdrs.md) | :material-check: |
 | Operate from one screen | [Terminal UI of `cpms run`](guides/terminal-ui.md) | :material-check: |
 | OCPP 2.0.1 | | planned |
 

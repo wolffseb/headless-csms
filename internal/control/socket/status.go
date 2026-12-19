@@ -1,9 +1,12 @@
 package socket
 
 import (
+	"encoding/json"
 	"time"
 
+	"github.com/wolffseb/cli-cpms/internal/config"
 	"github.com/wolffseb/cli-cpms/internal/core"
+	"github.com/wolffseb/cli-cpms/internal/ocpi/cdrs"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/credentials"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/push"
 	"github.com/wolffseb/cli-cpms/internal/ocpp"
@@ -117,6 +120,39 @@ func BuildPushStatus(st push.Status) *PushStatus {
 		LastError:   st.LastError,
 		LastErrorAt: utcOrNil(st.LastErrorAt),
 		Pending:     st.Pending,
+	}
+}
+
+// BuildCDRStatus renders the CDR sender's health for status. It is nil while
+// there is nothing to report: no CDR yet, so status looks as it always did.
+func BuildCDRStatus(st cdrs.Status) *CDRStatus {
+	if st.Pending == 0 && st.Rejected == 0 && st.LastSuccess.IsZero() && st.LastError == "" {
+		return nil
+	}
+	return &CDRStatus{
+		Pending: st.Pending, Rejected: st.Rejected,
+		LastSuccess: utcOrNil(st.LastSuccess),
+		LastError:   st.LastError,
+		LastErrorAt: utcOrNil(st.LastErrorAt),
+	}
+}
+
+// BuildCDRSummary renders a CDR for `cpms cdr list`.
+func BuildCDRSummary(c core.CDR) CDRSummary {
+	taxes := c.TotalCost.Total() - c.TotalCost.BeforeTaxes
+	return CDRSummary{
+		ID: c.ID, SessionID: c.SessionID, State: string(c.Send.State), Attempts: c.Send.Attempts,
+		LastAttemptAt: utcOrNil(c.Send.LastAttemptAt), LastError: c.Send.LastError, Unconfirmed: c.Send.Unconfirmed,
+		Location: c.Send.Location, AcceptedAt: utcOrNil(c.Send.AcceptedAt),
+		Credit: c.Credit, CreditReferenceID: c.CreditReferenceID,
+		StartDateTime: c.StartedAt.UTC(), EndDateTime: c.EndedAt.UTC(), Currency: c.Currency,
+		TotalEnergy: json.Number(config.FormatDecimal(int64(c.TotalEnergyWh) * 10)),
+		TotalCost: CDRCost{
+			BeforeTaxes: json.Number(config.FormatDecimal(c.TotalCost.BeforeTaxes)),
+			Taxes:       json.Number(config.FormatDecimal(taxes)),
+			Total:       json.Number(config.FormatDecimal(c.TotalCost.Total())),
+		},
+		LastUpdated: c.LastUpdated.UTC(),
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/wolffseb/cli-cpms/internal/config"
 	"github.com/wolffseb/cli-cpms/internal/control"
 	"github.com/wolffseb/cli-cpms/internal/core"
+	"github.com/wolffseb/cli-cpms/internal/ocpi/cdrs"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/credentials"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/push"
 	"github.com/wolffseb/cli-cpms/internal/ocpp"
@@ -53,6 +54,9 @@ type Options struct {
 	// Push is the status push, supplied with AttachPush. Without it, status
 	// says nothing about the push.
 	Push PushHealth
+	// CDRs is the CDR sender, supplied with AttachCDRs. Without it, status
+	// says nothing about CDRs.
+	CDRs CDRHealth
 	// UnregisterTimeout bounds OpOCPIUnregister, and must be shorter than the
 	// client's own timeout: a client that gives up first reports a failure
 	// while the server carries on and clears the registration anyway. Zero
@@ -70,6 +74,11 @@ type OCPIRegistration interface {
 // PushHealth is what the socket needs of the OCPI status push.
 type PushHealth interface {
 	Status() push.Status
+}
+
+// CDRHealth is what the socket needs of the CDR sender.
+type CDRHealth interface {
+	Status() cdrs.Status
 }
 
 // Server answers requests on the socket.
@@ -152,6 +161,10 @@ func (s *Server) Attach(ctl *control.Service, c *core.Service) {
 
 // AttachOCPI supplies the OCPI registration. Call it before Serve.
 func (s *Server) AttachOCPI(o OCPIRegistration) { s.opts.OCPI = o }
+
+// AttachCDRs supplies the CDR sender, for the status report. Call it before
+// Serve.
+func (s *Server) AttachCDRs(c CDRHealth) { s.opts.CDRs = c }
 
 // AttachPush supplies the status push, for the status report. Call it before
 // Serve.
@@ -249,7 +262,36 @@ func (s *Server) dispatch(ctx context.Context, req Request) Response {
 				st.OCPI.Push = BuildPushStatus(s.opts.Push.Status())
 			}
 		}
+		if s.opts.CDRs != nil {
+			st.OCPI.CDRs = BuildCDRStatus(s.opts.CDRs.Status())
+		}
 		return ok(st)
+
+	case OpCDRList:
+		all := s.opts.Core.CDRs()
+		out := CDRListResult{CDRs: make([]CDRSummary, len(all))}
+		for i, c := range all {
+			out.CDRs[i] = BuildCDRSummary(c)
+		}
+		return ok(out)
+
+	case OpCDRResend, OpCDRCredit:
+		if req.CDRID == "" {
+			return fail(&Error{Code: CodeUsage, Message: string(req.Op) + " needs a CDR id"})
+		}
+		var (
+			c   core.CDR
+			err error
+		)
+		if req.Op == OpCDRResend {
+			c, err = s.opts.Core.ResendCDR(req.CDRID)
+		} else {
+			c, err = s.opts.Core.CreditCDR(req.CDRID)
+		}
+		if err != nil {
+			return fail(classify(err))
+		}
+		return ok(CDRQueuedResult{CDR: BuildCDRSummary(c)})
 
 	case OpOCPIUnregister:
 		if s.opts.OCPI == nil {
@@ -419,6 +461,10 @@ func classify(err error) *Error {
 		e.Code = CodeNotConnected
 	case errors.Is(err, ocpp.ErrNotSent):
 		e.Code = CodeBusy
+	case errors.Is(err, core.ErrNoCDR):
+		e.Code = CodeUsage
+	case errors.Is(err, core.ErrCDRPending), errors.Is(err, core.ErrNotCreditable):
+		e.Code = CodeRefused
 	case errors.Is(err, control.ErrAlreadyReserved),
 		errors.Is(err, control.ErrShuttingDown),
 		errors.Is(err, control.ErrNoReservation),

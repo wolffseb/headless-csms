@@ -581,3 +581,29 @@ func TestRoutingOfAnAnswerToAnUnnamedRequest(t *testing.T) {
 		URL: cpo.srv.URL + "/ocpi/2.3.0/locations", Token: "x", AllowHTTP: []int{http.StatusUnauthorized}})
 	expectViolations(t, m, "OCPI-from-party-id is missing", "OCPI-from-country-code is missing")
 }
+
+// status_codes.asciidoc § Status codes: HTTP 400 is for "a message [that] does
+// not contain a valid JSON string"; a request that is valid JSON, or has no
+// body, "addresses an existing resource" and gets no HTTP error. A scenario
+// that allows 400 gets it for the first only.
+func TestHTTP400IsOnlyForABodyThatIsNotJSON(t *testing.T) {
+	t.Parallel()
+	m, cpo := newRegistered(t)
+	url := cpo.srv.URL + "/ocpi/2.3.0/locations?answer400=1"
+	call := func(body any) {
+		t.Helper()
+		resp, err := m.Call(context.Background(), emsp.CallSpec{Module: emsp.ModLocations, Method: http.MethodGet,
+			URL: url, Token: m.TokenC(), Body: body, AllowHTTP: []int{http.StatusBadRequest}})
+		if err != nil || resp.HTTPStatus != http.StatusBadRequest {
+			t.Fatal(err, resp)
+		}
+	}
+	call([]byte("{not json"))
+	m.RequireNoViolations(t)
+
+	call(nil)
+	call([]byte(`{"a": 1}`))
+	call(map[string]any{"a": 1})
+	expectViolations(t, m, "HTTP 400 for a request whose body is valid JSON", "HTTP 400 for a request whose body is valid JSON",
+		"HTTP 400 for a request whose body is valid JSON")
+}

@@ -341,6 +341,9 @@ func printStatus(cmd *cobra.Command, st socket.Status) {
 		fmt.Fprintln(cmd.OutOrStdout())
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), ocpiLine(st.OCPI))
+	if line := cdrLine(st.OCPI.CDRs); line != "" {
+		fmt.Fprintln(cmd.OutOrStdout(), line)
+	}
 }
 
 // printCharger renders one charger: its line, its EVSE table and its

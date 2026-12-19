@@ -92,7 +92,10 @@ func (c *Client) Routed(route func() (from, to ocpi.Party)) *Client {
 // Response is a decoded OCPI envelope. Data is left raw for the caller to
 // decode into the type it expects.
 type Response struct {
-	HTTPStatus    int
+	HTTPStatus int
+	// Header is the answer's HTTP headers: the CDRs module's Location is
+	// where the new object can be found.
+	Header        http.Header
 	Data          json.RawMessage
 	StatusCode    ocpi.StatusCode
 	StatusMessage string
@@ -116,6 +119,8 @@ func (r *Response) DecodeData(v any) error {
 // the transport error instead.
 type Error struct {
 	HTTPStatus int
+	// Header is the answer's HTTP headers.
+	Header http.Header
 	// StatusCode is zero when the body was not an envelope.
 	StatusCode ocpi.StatusCode
 	Message    string
@@ -220,14 +225,14 @@ func (c *Client) Do(ctx context.Context, method, url string, body any) (*Respons
 	c.log.Debug("ocpi call", "method", method, "url", url, "status", resp.StatusCode,
 		"duration", time.Since(start), "request_id", requestID, "correlation_id", correlationID)
 
-	return decode(resp.StatusCode, raw)
+	return decode(resp.StatusCode, resp.Header, raw)
 }
 
 // decode turns an answer into a Response, or an *Error for anything that is
 // not a success.
-func decode(httpStatus int, raw []byte) (*Response, error) {
+func decode(httpStatus int, header http.Header, raw []byte) (*Response, error) {
 	if len(raw) > maxResponseBytes {
-		return nil, &Error{HTTPStatus: httpStatus, Message: "response body too large"}
+		return nil, &Error{HTTPStatus: httpStatus, Header: header, Message: "response body too large"}
 	}
 
 	var env struct {
@@ -241,12 +246,12 @@ func decode(httpStatus int, raw []byte) (*Response, error) {
 		if httpStatus < 200 || httpStatus > 299 {
 			msg = http.StatusText(httpStatus)
 		}
-		return nil, &Error{HTTPStatus: httpStatus, Message: msg}
+		return nil, &Error{HTTPStatus: httpStatus, Header: header, Message: msg}
 	}
 
 	code := ocpi.StatusCode(*env.StatusCode)
 	if httpStatus < 200 || httpStatus > 299 || code != ocpi.StatusSuccess {
-		return nil, &Error{HTTPStatus: httpStatus, StatusCode: code, Message: env.StatusMessage}
+		return nil, &Error{HTTPStatus: httpStatus, Header: header, StatusCode: code, Message: env.StatusMessage}
 	}
 	// "null" is what an omitted data looks like once captured raw.
 	if string(env.Data) == "null" {
@@ -254,6 +259,7 @@ func decode(httpStatus int, raw []byte) (*Response, error) {
 	}
 	return &Response{
 		HTTPStatus:    httpStatus,
+		Header:        header,
 		Data:          env.Data,
 		StatusCode:    code,
 		StatusMessage: env.StatusMessage,

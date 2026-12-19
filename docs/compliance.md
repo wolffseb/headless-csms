@@ -32,7 +32,7 @@ Each rule cites its section of the specification (`file § heading`) in the viol
 | Authorization | `Token` + one space + strict Base64; only the token the mock issued; nothing after unregistering |
 | Message ids | `X-Request-ID` and `X-Correlation-ID` on every request, echoed on every response, request ids never reused |
 | Routing headers | All four `OCPI-from-*`/`OCPI-to-*` on every request and response of a Functional Module, naming the right parties; none on versions or credentials |
-| Format | `Content-Type: application/json`; the response envelope (`status_code`, `status_message`, `timestamp`); `data` one object or a list as the call defines; HTTP status consistent with the OCPI status, and no HTTP error for a request that reached the OCPI layer |
+| Format | `Content-Type: application/json`; the response envelope (`status_code`, `status_message`, `timestamp`); `data` one object or a list as the call defines; HTTP status consistent with the OCPI status, and no HTTP error for a request that reached the OCPI layer; HTTP 400 only for a body that is not JSON |
 | Pagination | `X-Total-Count`, `X-Limit`, `Link` rel="next" on every page but the last, filters kept in the link, the next offset, `date_from`/`date_to` applied |
 | Objects | Every field of every object: cardinality, JSON type, `string(n)` and `CiString(n)` length and characters, enums, DateTime, numbers with at most 4 decimals, URLs, ISO codes |
 | Between messages | Client owned object URLs match the object and a registered party; `last_updated` never goes back; a PATCH carries `last_updated` and only for an object PUT before; a `COMPLETED` session does not change; a completed session's `kwh` and a CDR's `total_energy` match their ENERGY periods; a CDR matches its session and its tariff (cost and VAT); a credit CDR negates the original; `authorization_reference` is the one the eMSP gave; a new `TOKEN_C` on every registration and update |
@@ -98,3 +98,9 @@ Where the specification leaves room, the mock takes the stricter reading:
 - Costs may differ from the tariff by one cent, as the specification leaves rounding out.
 - A response to a request that named no party (one the mock sends before it knows cpms's
   party) needs only the `OCPI-from-*` headers.
+- HTTP error statuses are allowed only where the specification names them: 400 for a body that is
+  not JSON, 401 for a missing or wrong token, 404 for a `GET` of an object that does not exist, 405
+  for a credentials method the registration state does not allow. A scenario lists the one it
+  provokes (`CallSpec.AllowHTTP`); the mock also rejects a 400 for valid JSON even where it allowed 400.
+  A 405 for a method a Functional Module does not have, a 404 for a path that is no endpoint and a
+  413 for a body over the size cap are readings (the specification does not say), and cpms takes them.

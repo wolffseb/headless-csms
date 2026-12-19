@@ -67,10 +67,16 @@ type Server struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	mux  *http.ServeMux
-	http *http.Server
-	ln   net.Listener
-	wg   sync.WaitGroup
+	mux *http.ServeMux
+	// functional holds the paths of Functional Modules, whatever the method,
+	// so that the answer to a method a module does not have can carry the
+	// routing headers too. functionalSeen keeps a pattern from being
+	// registered twice, which ServeMux would refuse.
+	functional     *http.ServeMux
+	functionalSeen map[string]bool
+	http           *http.Server
+	ln             net.Listener
+	wg             sync.WaitGroup
 
 	mu      sync.Mutex
 	started bool
@@ -114,6 +120,9 @@ func New(opts Options) (*Server, error) {
 		base:   base,
 		prefix: prefix,
 		mux:    http.NewServeMux(),
+
+		functional:     http.NewServeMux(),
+		functionalSeen: map[string]bool{},
 	}
 	s.http = &http.Server{
 		Handler:           s,
@@ -216,6 +225,12 @@ func (s *Server) handle(method, pattern string, need Access, functional bool, h 
 	guarded := s.authorize(need, h)
 	if functional {
 		guarded = s.routed(guarded)
+		for _, p := range []string{pattern, pattern + "/{$}"} {
+			if !s.functionalSeen[p] {
+				s.functionalSeen[p] = true
+				s.functional.Handle(p, http.NotFoundHandler())
+			}
+		}
 	}
 	s.mux.Handle(method+" "+pattern, guarded)
 	s.mux.Handle(method+" "+pattern+"/{$}", guarded)
@@ -348,6 +363,14 @@ func (s *Server) unmatched(w http.ResponseWriter, r *http.Request, h http.Handle
 	status := c.code
 	if status == 0 {
 		status = http.StatusNotFound
+	}
+	if status == http.StatusMethodNotAllowed {
+		// The path is a module's, so the answer is a response of that module:
+		// "these four headers SHALL be implemented for any request/response
+		// to/from a Functional Module".
+		if _, p := s.functional.Handler(r); p != "" {
+			s.routed(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(w, r)
+		}
 	}
 	if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
 		WriteError(w, status, StatusClientError, http.StatusText(status))

@@ -28,6 +28,9 @@ const (
 	// EventSessionUpdated is published whenever an OCPI session changes: it
 	// starts, closes a charging period, or completes. SessionID names it.
 	EventSessionUpdated EventKind = "session_updated"
+	// EventCDRUpdated is published when a CDR is made, queued to be sent
+	// again, or its send state changes. CDRID names it, Detail is the state.
+	EventCDRUpdated EventKind = "cdr_updated"
 )
 
 // Event is one thing that happened, in a shape a log line, a TUI row and the
@@ -52,8 +55,11 @@ type Event struct {
 	TransactionID string
 	// ReservationID is set for reservation events.
 	ReservationID int
-	// SessionID is the OCPI session of an EventSessionUpdated.
+	// SessionID is the OCPI session of an EventSessionUpdated, or the one a
+	// CDR is for.
 	SessionID string
+	// CDRID is the CDR of an EventCDRUpdated.
+	CDRID string
 	// IDTag is the RFID tag involved, when there is one.
 	IDTag string
 	// ChargingProfileID is set for charging profile events.
@@ -108,6 +114,8 @@ func (e Event) String() string {
 		return fmt.Sprintf("%s charging profile %d dropped: %s", profileTarget(e), e.ChargingProfileID, e.Detail)
 	case EventSessionUpdated:
 		return fmt.Sprintf("%s OCPI session %s updated (%s)", e.EVSEUID, e.SessionID, e.Detail)
+	case EventCDRUpdated:
+		return fmt.Sprintf("OCPI CDR %s for session %s: %s", e.CDRID, e.SessionID, e.Detail)
 	case EventMeterValues:
 		return fmt.Sprintf("%s meter values: %s", profileTarget(e), e.Detail)
 	default:

@@ -153,14 +153,24 @@ func nowFor(w http.ResponseWriter) time.Time {
 }
 
 // DecodeJSON reads the request body into v. On failure it has already
-// answered: HTTP 400 with 2001 for a body that is not one JSON value, HTTP 413
-// for one over MaxBodyBytes. It returns whether the handler should go on.
+// answered, and it returns whether the handler should go on:
+//
+//   - a body that is not one JSON value: HTTP 400 with 2001, and HTTP 413 for
+//     one over MaxBodyBytes. "When a message does not contain a valid JSON
+//     string, the HTTP error 400 - Bad request MUST be returned."
+//   - valid JSON that does not fit v (a string where an object is wanted, a
+//     number for a string field): HTTP 200 with 2001. "The transport layer
+//     ends after a message is correctly parsed into a (semantically
+//     unvalidated) JSON structure", and to a request that reached the OCPI
+//     layer "an HTTP error status code MUST NOT be returned"
+//     (status_codes.asciidoc § Status codes).
 //
 // Unknown fields are accepted on purpose: OCPI forbids rejecting a payload
 // for fields the spec does not document, and peers add vendor fields.
 func DecodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	var raw json.RawMessage
 	dec := json.NewDecoder(r.Body)
-	err := dec.Decode(v)
+	err := dec.Decode(&raw)
 	if err == nil {
 		// One value, and nothing after it but whitespace.
 		switch _, terr := dec.Token(); {
@@ -171,15 +181,23 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 			err = errors.New("unexpected data after the JSON value")
 		}
 	}
-	if err == nil {
-		return true
-	}
-
-	var tooBig *http.MaxBytesError
-	if errors.As(err, &tooBig) {
-		WriteError(w, http.StatusRequestEntityTooLarge, StatusClientError, "request body too large")
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			WriteError(w, http.StatusRequestEntityTooLarge, StatusClientError, "request body too large")
+			return false
+		}
+		WriteError(w, http.StatusBadRequest, StatusInvalidParameters, "request body is not valid JSON")
 		return false
 	}
-	WriteError(w, http.StatusBadRequest, StatusInvalidParameters, "request body is not valid JSON")
-	return false
+	if err := json.Unmarshal(raw, v); err != nil {
+		msg := "request body does not have the shape of the object"
+		var ute *json.UnmarshalTypeError
+		if errors.As(err, &ute) && ute.Field != "" {
+			msg = "field " + ute.Field + " has the wrong type (got a JSON " + ute.Value + ")"
+		}
+		WriteStatus(w, StatusInvalidParameters, msg, nil)
+		return false
+	}
+	return true
 }

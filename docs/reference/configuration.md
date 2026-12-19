@@ -71,6 +71,30 @@ an active reservation, and the token of a `START_SESSION` for 15 minutes. See
 | `push.debounce` | | `500ms` | How long to wait after an EVSE's status changes, or a session changes, before [pushing it](../guides/ocpi-push.md). Changes inside the wait become one `PATCH`. |
 | `push.max_retries` | | `5` | Retries after the first attempt, with backoff, before the change is dropped. Applies to the session push too. |
 
+### `ocpi.tariff`
+
+The static tariff every session is billed with, put into the [CDR](../guides/ocpi-cdrs.md)
+cpms sends when the session ends. Optional: without it charging is free, and CDRs carry
+OCPI's Free of Charge tariff. Prices are in `ocpi.currency` and exclude VAT. They are
+decimals with at most 4 decimal places, read exactly (so `0.35` is `0.35`, not a float).
+
+| Field | Required | Default | |
+|---|---|---|---|
+| `id` | yes | | `Tariff.id`: at most 36 characters, printable ASCII. |
+| `energy_price` | | `0` | Price per kWh. |
+| `time_price` | | `0` | Price per hour of the session, from `StartTransaction` to `StopTransaction`. |
+| `flat_fee` | | `0` | Charged once per session. |
+| `vat` | | `0` | The percentage added to every price, 0 to 100. Zero: no VAT applies. |
+| `energy_step_size` | | `1` | OCPI `step_size` of the energy price, in Wh: the energy is billed in blocks of this size. |
+| `time_step_size` | | `1` | `step_size` of the time price, in seconds. |
+
+### `ocpi.cdrs`
+
+| Field | Required | Default | |
+|---|---|---|---|
+| `max_backoff` | | `5m` | A CDR the partner does not accept is sent again, after 1 s, 2 s, 4 s ..., until it is accepted; this caps the wait. At least `1s`. |
+| `request_timeout` | | `10s` | How long one `POST` of a CDR may take before it counts as unanswered and the CDR is sent again (and marked unconfirmed). |
+
 Both tokens (`token_c` when set) must be 8 to 64 printable ASCII characters without whitespace, and they must differ.
 
 ??? question "Why can `token_c` be fixed in config?"

@@ -40,6 +40,15 @@ func TestScenarioRealTimeAuthorization(t *testing.T) {
 		t.Errorf("the mock got %d authorization requests, want 1", n)
 	}
 	r.stopLocal(1)
+	// The CDR of that session names the same token, method and reference.
+	cdr := m.WaitForCDR(t, 15*time.Second, func(c emsp.CDRRecord) bool {
+		ct, _ := c.Body["cdr_token"].(map[string]any)
+		return ct["uid"] == "RT-ALLOWED-1"
+	})
+	if cdr.Body["auth_method"] != "AUTH_REQUEST" || cdr.Body["authorization_reference"] != "ref-rt-1" {
+		t.Errorf("CDR: auth_method %v, authorization_reference %v; want AUTH_REQUEST and ref-rt-1",
+			cdr.Body["auth_method"], cdr.Body["authorization_reference"])
+	}
 
 	// ALLOWED without one (Fryte's eMSP gives none) starts a session too.
 	m.SetAuthorization("RT-ALLOWED-2", emsp.Authorization{Allowed: "ALLOWED"})

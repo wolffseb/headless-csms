@@ -171,44 +171,46 @@ func TestSynchronousAnswers(t *testing.T) {
 		{name: "text after the JSON", command: "RESERVE_NOW",
 			body: func(*stage) any { return `{} {}` },
 			http: 400, code: 2001},
+		// status_codes.asciidoc § Status codes: valid JSON that is not a valid
+		// command is answered HTTP 200 with 2001, never an HTTP error.
 		{name: "no response_url", command: "UNLOCK_CONNECTOR",
 			body: func(s *stage) any { return s.unlockBody("x", map[string]any{"response_url": nil}) },
-			http: 400, code: 2001},
+			http: 200, code: 2001},
 		{name: "a response_url that is not http", command: "UNLOCK_CONNECTOR",
 			body: func(s *stage) any { return s.unlockBody("x", map[string]any{"response_url": "ftp://emsp/x"}) },
-			http: 400, code: 2001},
+			http: 200, code: 2001},
 		{name: "no token", command: "RESERVE_NOW",
 			body: func(s *stage) any { return s.reserveBody("x", map[string]any{"token": nil}) },
-			http: 400, code: 2001},
+			http: 200, code: 2001},
 		{name: "no reservation_id", command: "RESERVE_NOW",
 			body: func(s *stage) any { return s.reserveBody("x", map[string]any{"reservation_id": nil}) },
-			http: 400, code: 2001},
+			http: 200, code: 2001},
 		{name: "an expiry that is not a date", command: "RESERVE_NOW",
 			body: func(s *stage) any { return s.reserveBody("x", map[string]any{"expiry_date": "tomorrow"}) },
-			http: 400, code: 2001},
+			http: 200, code: 2001},
 		{name: "no connector_id for an unlock", command: "UNLOCK_CONNECTOR",
 			body: func(s *stage) any { return s.unlockBody("x", map[string]any{"connector_id": nil}) },
-			http: 400, code: 2001},
+			http: 200, code: 2001},
 		{name: "no session_id", command: "STOP_SESSION",
 			body: func(s *stage) any { return map[string]any{"response_url": s.emsp.url("x")} },
-			http: 400, code: 2001},
+			http: 200, code: 2001},
 		// mod_commands.asciidoc, StartSession and ReserveNow:
 		// authorization_reference is CiString(36).
 		{name: "an authorization_reference over 36 characters", command: "START_SESSION",
 			body: func(s *stage) any {
 				return s.startBody("x", map[string]any{"authorization_reference": strings.Repeat("a", 37)})
 			},
-			http: 400, code: 2001},
+			http: 200, code: 2001},
 		{name: "an authorization_reference over 36 characters on a reservation", command: "RESERVE_NOW",
 			body: func(s *stage) any {
 				return s.reserveBody("x", map[string]any{"authorization_reference": strings.Repeat("a", 37)})
 			},
-			http: 400, code: 2001},
+			http: 200, code: 2001},
 		{name: "a reservation_id over 36 characters", command: "CANCEL_RESERVATION",
 			body: func(s *stage) any {
 				return map[string]any{"response_url": s.emsp.url("x"), "reservation_id": strings.Repeat("r", 37)}
 			},
-			http: 400, code: 2001},
+			http: 200, code: 2001},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -921,7 +923,9 @@ func TestResultsAreDroppedWhenThePartnerRegistrationChanged(t *testing.T) {
 }
 
 // A command whose response_url is not on the registered partner's host is
-// refused at once (HTTP 400, 2001), and nothing is done or sent. TOKEN_C is
+// refused at once (HTTP 200, 2001: status_codes.asciidoc § Status codes, "an
+// HTTP error status code MUST NOT be returned" for valid JSON that reached the
+// OCPI layer), and nothing is done or sent. TOKEN_C is
 // the same for every registration, so a former partner that holds it would
 // otherwise be sent the current partner's TOKEN_B at a URL of its own.
 func TestACommandWithAResponseURLOutsideThePartnersHostIsRefused(t *testing.T) {
@@ -938,8 +942,8 @@ func TestACommandWithAResponseURLOutsideThePartnersHostIsRefused(t *testing.T) {
 			"location_id": locationID, "evse_uid": "EVSE-A1", "connector_id": "1",
 		}
 		got := s.post(command, body)
-		if got.http != http.StatusBadRequest || got.code != 2001 {
-			t.Errorf("%s: answer = %+v, want HTTP 400 and 2001", command, got)
+		if got.http != http.StatusOK || got.code != 2001 {
+			t.Errorf("%s: answer = %+v, want HTTP 200 and 2001", command, got)
 		}
 	}
 	if n := s.station(cpA).total() + s.station(cpB).total(); n != 0 {

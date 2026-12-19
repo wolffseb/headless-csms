@@ -220,6 +220,9 @@ type Service struct {
 	// tokens are the OCPI tokens the partner pushed (see tokens.go).
 	tokens   map[TokenKey]*Token
 	tokenSeq uint64
+	// cdrs are the OCPI CDRs by id (see cdr.go).
+	cdrs   map[string]*CDR
+	cdrSeq uint64
 	// grants are the eMSP authorizations waiting for their session, and
 	// resolver names the token of a tag nobody vouched for. In memory only.
 	grants   []*grant
@@ -305,6 +308,7 @@ func New(cfg *config.Config, opts ...Option) *Service {
 		sessions:          make(map[string]*Session),
 		sessionByTx:       make(map[string]string),
 		tokens:            make(map[TokenKey]*Token),
+		cdrs:              make(map[string]*CDR),
 		nextReservationID: 1,
 		nextTransactionID: 1,
 		nextRemoteStartID: 1,

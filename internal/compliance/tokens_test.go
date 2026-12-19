@@ -59,6 +59,18 @@ func TestScenarioTokensPushedAndUsed(t *testing.T) {
 		t.Errorf("session: auth_method %s, cdr_token %v; want WHITELIST and the pushed token", s.String("auth_method"), ct)
 	}
 	r.stopLocal(1)
+	// The CDR sealed from that session names the same token and method.
+	cdr := m.WaitForCDR(t, 15*time.Second, func(c emsp.CDRRecord) bool {
+		ct, _ := c.Body["cdr_token"].(map[string]any)
+		return ct["uid"] == uid
+	})
+	cct, _ := cdr.Body["cdr_token"].(map[string]any)
+	if cdr.Body["auth_method"] != "WHITELIST" || cct["contract_id"] != tok["contract_id"] || cct["party_id"] != ct["party_id"] {
+		t.Errorf("CDR: auth_method %v, cdr_token %v; want WHITELIST and %v", cdr.Body["auth_method"], cct, ct)
+	}
+	if _, has := cdr.Body["authorization_reference"]; has {
+		t.Errorf("CDR carries authorization_reference %v: nobody gave one", cdr.Body["authorization_reference"])
+	}
 
 	// PATCH changes only what it names, and a PATCH that invalidates the token
 	// turns the card away.

@@ -29,11 +29,12 @@ served cannot disagree. There is no TLS: this is a LAN tool, by decision.
 
 cpms also **calls the partner**: it sends every EVSE status change as a `PATCH` to the
 partner's Locations receiver, every session as a `PUT` and `PATCH` to its Sessions receiver,
-it asks the partner's Tokens interface whether a card may be used
-([real-time authorization](../guides/ocpi-tokens.md#real-time-authorization)),
-and it posts the result of every command to the command's `response_url`. See
+it sends every finished session's CDR as a `POST` to its CDRs receiver, it asks the partner's
+Tokens interface whether a card may be used
+([real-time authorization](../guides/ocpi-tokens.md#real-time-authorization)), and it posts the result of every command to the command's `response_url`. See
 [Push status to the partner](../guides/ocpi-push.md),
 [Push sessions to the partner](../guides/ocpi-sessions.md),
+[Send CDRs to the partner](../guides/ocpi-cdrs.md),
 [Take tokens from the partner](../guides/ocpi-tokens.md) and
 [Take commands from the partner](../guides/ocpi-commands.md). [What cpms calls](#what-cpms-calls-at-the-partner)
 is listed at the end of this page.
@@ -93,22 +94,37 @@ Versions and credentials, Configuration Modules, carry none, as OCPI requires.
 
 ### Errors
 
+HTTP error statuses are for the transport layer only. [Status codes](https://github.com/ocpi/ocpi/blob/release-2.3.0-bugfixes/status_codes.asciidoc):
+"The transport layer ends after a message is correctly parsed into a (semantically unvalidated) JSON structure",
+and to a request that is valid JSON, addresses an existing resource and comes from an authenticated sender
+"an HTTP error status code MUST NOT be returned". Everything else that is wrong with such a request is HTTP 200
+with a 2xxx or 3xxx `status_code`.
+
 | HTTP | `status_code` | When |
 |---|---|---|
 | 200 | `1000` | Success |
-| 400 | `2001` | JSON that does not parse, invalid credentials, a malformed `date_from`/`date_to`, a negative `offset`, a `limit` below 1 |
+| 400 | `2001` | A body that is not one JSON value: not JSON, empty, or text after the value |
+| 200 | `2001` | Valid JSON that is not a valid object: a field of the wrong type, a missing or invalid field (credentials, commands, including a `response_url` that is not on the partner's host); a malformed `date_from`/`date_to`, a negative or non-numeric `offset`, a `limit` below 1 |
 | 401 | `2000` | Missing or wrong token |
-| 404 | `2003` | Unknown location, EVSE or connector, on a locations request |
+| 404 | `2003` | A `GET` of an unknown location, EVSE or connector |
+| 404 | `2000` | A path that is no OCPI endpoint |
+| 405 | `2000` | A method the endpoint does not have (locations: all but `GET`; commands: all but `POST`). Credentials: a method the registration state does not allow, as the specification says. Carries `Allow` |
+| 413 | `2000` | A body over 1 MiB, which is not read to its end |
 | 404 | `2004` | Unknown token, on a tokens `GET` |
 | 200 | `2004` | Unknown token, on a tokens `PATCH` |
 | 404 | `2000` | A tokens request for a party that is not an `EMSP` role of the registered partner |
 | 200 | `2001` | A tokens body that is JSON but not a valid Token, or does not match the URL, or a `PATCH` without `last_updated` |
 | 201 | `1000` | A token was created by `PUT` |
 | 200 | `2003` | A command for a location that is not ours (the `CommandResponse` is in `data`) |
-| 405 | | Method not allowed in the current registration state |
 | 200 | `2000` | Credentials: another registration change is in progress; retry shortly |
+| 200 | `3000` | Credentials: the registration could not be stored |
 | 200 | `3001` | Credentials: cpms could not use the partner's API |
 | 200 | `3002` | Credentials: the partner offers no OCPI 2.3.0 |
+
+405, 404 for a path and 413 are readings, not specification text: the specification names 405 for
+credentials only, and 404 only for a `GET` of an object that does not exist. cpms takes the view that a
+method an endpoint does not define, a path that is no endpoint and a body too large to parse do not address an
+existing resource and have not been parsed into JSON.
 
 All codes: [OCPI status codes](https://github.com/ocpi/ocpi/blob/release-2.3.0-bugfixes/status_codes.asciidoc).
 
@@ -391,7 +407,7 @@ request id and correlation id.
 ## What cpms calls at the partner
 
 All calls carry `Authorization: Token <base64 of TOKEN_B>`, a fresh `X-Request-ID` and an
-`X-Correlation-ID`. The calls to a functional module (sessions, tokens) also carry the
+`X-Correlation-ID`. The calls to a functional module (sessions, CDRs, tokens) also carry the
 routing headers of a functional module, `OCPI-from-country-code` and `OCPI-from-party-id` (ours) and
 `OCPI-to-country-code` and `OCPI-to-party-id` (the partner's `EMSP` role from its
 credentials, left out if it registered none).
@@ -403,6 +419,7 @@ credentials, left out if it registered none).
 | `POST {response_url}` | the command's own URL | the result of a command. [Commands](../guides/ocpi-commands.md) |
 | `PUT {sessions}/{country_code}/{party_id}/{session_id}` | `sessions` RECEIVER | the session has not been sent yet, or a `PATCH` failed. [Push sessions](../guides/ocpi-sessions.md) |
 | `PATCH {sessions}/{country_code}/{party_id}/{session_id}` | `sessions` RECEIVER | the session changes: `kwh`, new `charging_periods`, `status`, `end_date_time`, always `last_updated` |
+| `POST {cdrs}` | `cdrs` RECEIVER | a session completed: its CDR, again until the partner accepts it, and on `cpms cdr resend` and `cpms cdr credit`. The partner's answer carries the CDR's URL in `Location`. [Send CDRs](../guides/ocpi-cdrs.md) |
 | `POST {tokens}/{token_uid}/authorize?type=RFID` | `tokens` SENDER | a station sends `Authorize`, or `StartTransaction` for a tag cpms does not accept, with body `{ "location_id", "evse_uids" }`; one call per card, held for two minutes. [Real-time authorization](../guides/ocpi-tokens.md#real-time-authorization) |
 
 `{country_code}` and `{party_id}` are ours (`ocpi.country_code`, `ocpi.party_id`), as the
