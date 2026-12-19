@@ -223,11 +223,13 @@ A station that loses its connection keeps charging and queues what happens
   or whose register is lower, is ignored, as for any reading.
 - **A repeated `StartTransaction`.** If the connection drops after cpms processed one and before the
   answer arrived, the station sends the same message again. A start with the same connector, `idTag`,
-  `meterStart` and `timestamp` as a transaction cpms already holds (running, ended or refused) is that
+  `meterStart` and `timestamp` as a transaction cpms holds that is still running (or one it refused) is that
   transaction: it is answered with the first one's id (`Accepted`, or `Invalid` if the first was
   refused) and nothing is recorded twice. Without it the first session would end as superseded, with
   a made-up CDR, beside the real one. A start without a `timestamp` cannot be recognised, and is
-  new.
+  new. The timestamps of a 1.6 station are often whole seconds, so a station that restarted and starts
+  the same session again within the same second, with the same meter, cannot be told from a resend;
+  a real station takes longer to boot.
 - **A `StopTransaction` for a transaction cpms never saw start** has no session to complete (see the
   table above).
 - **A reservation cpms had already ended** (its expiry passed, or its `ReserveNow` timed out) can be

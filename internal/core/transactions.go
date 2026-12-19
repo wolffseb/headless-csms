@@ -81,6 +81,9 @@ func (s *Service) DuplicateStart(cpID string, t TransactionStart) (tx Transactio
 		return Transaction{}, false
 	}
 	for _, old := range cp.transactions {
+		if !old.Active() && !old.Refused {
+			continue
+		}
 		if old.ConnectorID == t.ConnectorID && old.MeterStart == t.MeterStart &&
 			old.StartedAt.Equal(t.At) && strings.EqualFold(old.IDTag, t.IDTag) {
 			return *old, true
