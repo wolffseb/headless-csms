@@ -119,7 +119,6 @@ type target struct {
 // locate checks the URL of a request: the partner's party, and well-formed
 // segments. It has answered when it returns false.
 func (r *Receiver) locate(w http.ResponseWriter, req *http.Request) (target, bool) {
-	r.routeResponse(w, req)
 	t := target{
 		countryCode: req.PathValue("country_code"), partyID: req.PathValue("party_id"),
 		uid: req.PathValue("token_uid"), tokenType: core.TokenTypeRFID,
@@ -168,22 +167,6 @@ func (r *Receiver) partnerOwns(countryCode, partyID string) bool {
 		}
 	}
 	return false
-}
-
-// routeResponse sets the four routing headers on the answer
-// (transport_and_format.asciidoc, "Message Routing Headers": they apply to
-// "any request/response to/from a Functional Module"): it is from us, and to
-// whoever the request said it was from, else to the URL's party, which is the
-// eMSP.
-func (r *Receiver) routeResponse(w http.ResponseWriter, req *http.Request) {
-	toCC, toParty := req.Header.Get("OCPI-from-country-code"), req.Header.Get("OCPI-from-party-id")
-	if toCC == "" || toParty == "" {
-		toCC, toParty = req.PathValue("country_code"), req.PathValue("party_id")
-	}
-	w.Header().Set("OCPI-from-country-code", r.opts.Config.OCPI.CountryCode)
-	w.Header().Set("OCPI-from-party-id", r.opts.Config.OCPI.PartyID)
-	w.Header().Set("OCPI-to-country-code", toCC)
-	w.Header().Set("OCPI-to-party-id", toParty)
 }
 
 func unknownToken(w http.ResponseWriter) {

@@ -58,7 +58,9 @@ func newHarness(t *testing.T) *harness {
 			}
 			return ocpi.AccessNone
 		}),
-		Log: slog.New(slog.DiscardHandler),
+		Party:   ocpi.Party{CountryCode: cfg.OCPI.CountryCode, PartyID: cfg.OCPI.PartyID},
+		Partner: func() (ocpi.Party, bool) { return ocpi.Party{CountryCode: "NL", PartyID: "ABC"}, true },
+		Log:     slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatal(err)
