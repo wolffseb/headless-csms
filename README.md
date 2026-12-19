@@ -23,6 +23,8 @@ stations, each with one or more EVSEs, on a single listener.
   CDRs receiver, again and again until it is accepted; `cpms cdr resend` and `cpms cdr credit`
   re-send and credit one;
 - lets the partner **pull** its sessions and CDRs with `GET`, over a date range and in pages;
+- can send a **broken or duplicate** OCPI message on demand (`cpms fault arm`), to test a partner's
+  receiver;
 - shows the stations in a **terminal UI** (`cpms run`): select an EVSE, then reserve, start,
   stop, unlock or refresh it with one key;
 - includes a **charge point simulator**, so all of it runs on a laptop without hardware;

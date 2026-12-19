@@ -65,6 +65,7 @@ All under [`internal/`](https://github.com/wolffseb/headless-csms/tree/main/inte
 | `ocpi/commands` | The Commands module (receiver): answers a command at once, runs it through `control`, posts the result to its `response_url` |
 | `ocpi/push` | Pushes EVSE status changes to the partner's Locations receiver: dirty flag per EVSE, debounce, retries |
 | `ocpi/tokens` | The Tokens module (receiver): the partner pushes its tokens (`GET`, `PUT`, `PATCH`) into `core`, which the station's `Authorize` is answered from |
+| `ocpi/fault` | The fault switch (`cpms fault`): arms the next messages of the sessions, cdrs or locations module to go out broken or twice. Seam: `ocpi/client` asks it for every call a sender marks with its module |
 | `ocpi/cdrs` | Sends the CDRs `core` seals when a session completes to the partner's CDRs receiver: `POST` with retry and backoff until accepted, one worker per CDR |
 | `ocpi/sessions`, `ocpi/cdrs` (providers) | Serve the Sessions and CDRs sender interfaces (`GET`, date range and pages, the paging helper is `ocpi.PageQuery`) from `core`'s history |
 | `ocpi/sessions` | Pushes the OCPI sessions `core` keeps to the partner's Sessions receiver: `PUT` on start, `PATCH` on meter values, final `PATCH` `COMPLETED`; one worker per session |

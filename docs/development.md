@@ -79,8 +79,9 @@ Also done, outside the numbered steps: meter readings, `cpms config set`, and
 
 Also done: the OCPI [Sessions](guides/ocpi-sessions.md) push (sender, push model), the
 [Tokens](guides/ocpi-tokens.md) receiver, the [CDRs](guides/ocpi-cdrs.md) push with one static
-tariff, and the Sessions and CDRs sender interfaces (`GET` with a date range and pagination,
-the pull model).
+tariff, the Sessions and CDRs sender interfaces (`GET` with a date range and pagination,
+the pull model), and the [fault switch](guides/ocpi-fault-switch.md) that sends a broken or
+duplicate message on demand.
 
 **Out of scope for now:** the OCPI Booking module, the Tariffs module and tariffs beyond the one static tariff, payment terminals, multiple OCPI versions, and any web UI.
 

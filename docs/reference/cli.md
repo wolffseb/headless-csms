@@ -22,6 +22,7 @@ cpms [command] [flags]
 | [`config set`](#cpms-config-set) | Sets a configuration key **on the station** | yes |
 | [`ocpi unregister`](#cpms-ocpi-unregister) | Forgets the OCPI registration | yes |
 | [`cdr list`](#cpms-cdr-list), [`resend`](#cpms-cdr-resend), [`credit`](#cpms-cdr-credit) | The OCPI CDRs | yes |
+| [`fault arm`](#cpms-fault-arm), [`status`](#cpms-fault-status), [`clear`](#cpms-fault-clear) | The fault switch: broken or duplicate OCPI messages, for tests | yes |
 | [`simulate charger`](#cpms-simulate-charger) | Pretends to be a station | |
 | `version`, `completion` | Version, shell completion | |
 
@@ -396,6 +397,34 @@ testing duplicates, not for correcting a bill. It returns once the CDR is queued
 
 [`cpms status`](#cpms-status) shows `CDRs` with how many are pending or refused once there is
 something to say, and has the same under `ocpi.cdrs` with `--json`.
+
+### `cpms fault arm`
+
+```
+cpms fault arm <broken|duplicate> --module <sessions|cdrs|locations> [--count N]
+```
+
+Makes the next `N` (default 1, at most 100) OCPI messages of the module go out broken or twice, for
+testing a partner's receiver. `duplicate` sends the message and then the same message again;
+`broken` sends a corrupted copy first (one corruption per module) and then the real message
+unchanged. Off by default, not saved, and disarmed by a restart. A module has one fault at a time.
+See [Send a broken or duplicate message](../guides/ocpi-fault-switch.md).
+
+| Exit | |
+|---|---|
+| 1 | an unknown fault or module, a count outside 1 to 100, or no `--module` |
+
+### `cpms fault status`
+
+Shows what is armed: the module, the fault, how many messages remain and how many were faulty so
+far; `nothing is armed` otherwise. `--json` prints `{"armed": [...]}`.
+
+### `cpms fault clear`
+
+Disarms everything, and says how many messages were still to be faulty.
+
+[`cpms status`](#cpms-status) shows `FAULT SWITCH ARMED` while anything is armed, and has the same
+under `ocpi.faults` with `--json`.
 
 ---
 

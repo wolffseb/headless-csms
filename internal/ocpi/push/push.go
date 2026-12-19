@@ -30,6 +30,7 @@ import (
 	"github.com/wolffseb/cli-cpms/internal/ocpi"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/client"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/credentials"
+	"github.com/wolffseb/cli-cpms/internal/ocpi/fault"
 	"github.com/wolffseb/cli-cpms/internal/state"
 )
 
@@ -385,7 +386,7 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 		return sent
 	}
 	defer done()
-	_, err := p.opts.Registration.Client().Patch(rctx, target, body)
+	_, err := p.opts.Registration.Client().Patch(fault.WithModule(rctx, fault.Locations), target, body)
 	switch {
 	case err == nil:
 		p.mu.Lock()
