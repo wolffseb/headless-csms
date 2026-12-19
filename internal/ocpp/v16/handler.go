@@ -246,9 +246,15 @@ func (h *Handler) stopTransaction(cpID string, payload json.RawMessage) (any, *o
 	}
 	if !ok {
 		// The spec has no way to say "no such transaction" here, and refusing
-		// the message would make the charger retry forever. Log and accept.
-		h.log.Warn("stop for unknown transaction",
-			"charge_point", cpID, "transaction_id", req.TransactionID)
+		// the message would make the charger retry forever, so it is
+		// accepted. Nothing is recorded: cpms never saw the transaction start
+		// (it ran while cpms had no state, or the start was never delivered),
+		// so there is no Session to complete, and a Session or CDR made from a
+		// stop alone would have no start time, token or EVSE: made-up data.
+		// What the station reported is only in this log line (#44, gap 3).
+		h.log.Warn("stop for unknown transaction; accepted, and nothing recorded",
+			"charge_point", cpID, "transaction_id", req.TransactionID,
+			"meter_stop", req.MeterStop, "timestamp", req.Timestamp, "reason", req.Reason, "id_tag", req.IDTag)
 	}
 	return StopTransactionConf{}, nil
 }

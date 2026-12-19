@@ -1,7 +1,10 @@
 package v16_test
 
 import (
+	"bytes"
+	"log/slog"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -190,5 +193,36 @@ func TestDuplicateRefusedStartGetsTheSameAnswer(t *testing.T) {
 	snap, _ := svc.Snapshot().ChargePoint(testCP)
 	if len(snap.Transactions) != 1 {
 		t.Errorf("transactions = %+v, want the one refused", snap.Transactions)
+	}
+}
+
+// A StopTransaction for a transaction cpms never saw start (#44, gap 3) is
+// accepted, as the specification leaves no other answer, and creates nothing: a
+// Session or CDR made from a stop alone would have no start time, token or
+// EVSE. What it carried is in the log, since that is all that is kept of it.
+func TestStopForAnUnknownTransactionIsLoggedWithItsValues(t *testing.T) {
+	t.Parallel()
+
+	var logs bytes.Buffer
+	cfg := testConfig()
+	svc := core.New(cfg)
+	h := v16.NewHandler(cfg, svc, slog.New(slog.NewTextHandler(&logs, nil)), v16.WithClock(func() time.Time { return testNow }))
+
+	call[v16.StopTransactionConf](t, h, v16.ActionStopTransaction, v16.StopTransactionReq{
+		TransactionID: 4242, MeterStop: 7300, Timestamp: "2026-08-14T12:20:00Z", Reason: "EVDisconnected", IDTag: testTag,
+	})
+
+	out := logs.String()
+	for _, want := range []string{"stop for unknown transaction", "transaction_id=4242", "meter_stop=7300",
+		"timestamp=2026-08-14T12:20:00Z", "reason=EVDisconnected", "id_tag=" + testTag} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the log lacks %q:\n%s", want, out)
+		}
+	}
+	if n := len(svc.Sessions()); n != 0 {
+		t.Errorf("%d sessions from a stop alone, want none", n)
+	}
+	if snap, ok := svc.Snapshot().ChargePoint(testCP); ok && len(snap.Transactions) != 0 {
+		t.Errorf("transactions = %+v, want none", snap.Transactions)
 	}
 }
