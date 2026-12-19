@@ -25,8 +25,9 @@
 //     registered partner is HTTP 404: the spec allows it "this way blocking
 //     client access to objects that do not belong to them"
 //     (transport_and_format.asciidoc, "Errors").
-//   - GET and PATCH of a Token we do not have are HTTP 404 with 2004
-//     (Unknown Token). After a failed PATCH the eMSP is to GET and, if the
+//   - GET of a Token we do not have is HTTP 404 with 2004 (Unknown Token). A
+//     PATCH of one is HTTP 200 with 2004: the spec has a 404 only for a GET
+//     of a missing object. After a failed PATCH the eMSP is to GET and, if the
 //     object is missing, PUT.
 //   - PUT answers 201 for a new Token and 200 for a replaced one, and neither
 //     has data: "we advise that in cases where the specification does not
@@ -249,7 +250,12 @@ func (r *Receiver) servePatch(w http.ResponseWriter, req *http.Request) {
 	})
 	switch {
 	case !found:
-		unknownToken(w)
+		// Not an HTTP 404: the spec only has the CPO say 404 to a GET of a
+		// missing object, and "an HTTP error status code MUST NOT be
+		// returned" to a request that reached the OCPI layer. The strict
+		// mock eMSP of the compliance suite reads it that way too. The
+		// eMSP's recovery is the same either way: GET, then PUT.
+		ocpi.WriteStatus(w, ocpi.StatusUnknownToken, "unknown token", nil)
 	case errors.Is(err, errInvalid):
 		ocpi.WriteStatus(w, ocpi.StatusInvalidParameters, "invalid Token: "+strings.Join(problems, "; "), nil)
 	case err != nil:
