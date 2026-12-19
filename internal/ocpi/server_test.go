@@ -613,7 +613,9 @@ func TestTokensNeverReachTheLog(t *testing.T) {
 		o.Log = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}, echoModule())
 	root := f.root()
-	tokenA, tokenC := f.cfg.OCPI.TokenA, f.cfg.OCPI.TokenC
+	// The example config leaves token_c out (it is generated); any token
+	// that reaches the server must stay out of the log.
+	tokenA, tokenC := f.cfg.OCPI.TokenA, "a-token-c-for-the-test"
 	const unknown = "unknown-token-xyz"
 
 	for _, auth := range []string{tokenHeader(tokenA), "Token " + tokenA, tokenHeader(tokenC), tokenHeader(unknown)} {

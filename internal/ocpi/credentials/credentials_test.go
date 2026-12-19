@@ -150,6 +150,10 @@ func exampleConfig(t *testing.T) *config.Config {
 	if err != nil {
 		t.Fatalf("loading config.example.yaml: %v", err)
 	}
+	// Most tests here predate the generated TOKEN_C and pin the handshake
+	// with a fixed one, so they set ocpi.token_c, which the example leaves
+	// out. The generated harness (see generated) clears it again.
+	cfg.OCPI.TokenC = "token-c-for-the-tests"
 	return cfg
 }
 
@@ -160,12 +164,12 @@ func newHarness(t *testing.T) *harness {
 
 // newHarnessOn builds our side over an existing store, which is how a test
 // restarts cpms.
-func newHarnessOn(t *testing.T, store *statetest.Store, logs *syncBuffer) *harness {
+func newHarnessOn(t *testing.T, store *statetest.Store, logs *syncBuffer, edit ...func(*credentials.Options)) *harness {
 	t.Helper()
 	cfg := exampleConfig(t)
 	log := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
-	reg := credentials.New(credentials.Options{
+	opts := credentials.Options{
 		Store:        store,
 		TokenA:       cfg.OCPI.TokenA,
 		TokenC:       cfg.OCPI.TokenC,
@@ -173,7 +177,11 @@ func newHarnessOn(t *testing.T, store *statetest.Store, logs *syncBuffer) *harne
 		PartyID:      cfg.OCPI.PartyID,
 		BusinessName: cfg.OCPIBusinessName(),
 		Log:          log,
-	})
+	}
+	for _, e := range edit {
+		e(&opts)
+	}
+	reg := credentials.New(opts)
 	gate := &gatedAuth{inner: reg.Authenticator()}
 	s, err := ocpi.New(ocpi.Options{PublicBaseURL: cfg.OCPI.PublicBaseURL, Auth: gate, Log: log})
 	if err != nil {
@@ -1015,5 +1023,104 @@ func TestAllowsResponseURLNormalisesTheOrigin(t *testing.T) {
 	}
 	if a, _ := credentials.Origin("https://partner.example/x"); a == "http://partner.example:80" {
 		t.Error("schemes confused")
+	}
+}
+
+// generated is a harness without a configured ocpi.token_c: TOKEN_C is
+// generated per registration and update, as OCPI requires.
+func generated(o *credentials.Options) { o.TokenC = "" }
+
+// TestTokenCIsGeneratedOnPostAndPut is credentials.asciidoc § POST Method
+// ("If successful, the server must generate a new credentials token") and §
+// PUT Method ("the server must generate a new credentials token for the
+// client"): every registration and every update hands out a token never
+// handed out before, the one before stops working at once, and it survives a
+// restart.
+func TestTokenCIsGeneratedOnPostAndPut(t *testing.T) {
+	t.Parallel()
+	store := statetest.New(t)
+	h, emsp := newHarnessOn(t, store, &syncBuffer{}, generated), newFakeEMSP(t)
+	seen := map[string]bool{h.cfg.OCPI.TokenA: true, h.cfg.OCPI.TokenC: true}
+	fresh := func(what string, r reply) string {
+		t.Helper()
+		if r.env.StatusCode != 1000 {
+			t.Fatalf("%s: %+v", what, r.env)
+		}
+		tok := decodeCreds(t, r).Token
+		if seen[tok] || !credentials.ValidToken(tok) {
+			t.Fatalf("%s handed out %q: not a new valid token", what, tok)
+		}
+		seen[tok] = true
+		return tok
+	}
+	modules := func(tok string) ocpi.Access { return h.reg.Authenticator().Access(tok) }
+
+	c1 := fresh("POST", h.do(http.MethodPost, "credentials", h.cfg.OCPI.TokenA, theirCredentials(tokenB, emsp.versionsURL())))
+	if modules(c1) != ocpi.AccessModules || modules(h.cfg.OCPI.TokenC) != ocpi.AccessNone {
+		t.Error("the generated TOKEN_C does not open the modules, or the configured one still does")
+	}
+	if got := decodeCreds(t, h.do(http.MethodGet, "credentials", c1, nil)).Token; got != c1 {
+		t.Errorf("GET answered with %q, want the caller's TOKEN_C", got)
+	}
+
+	c2 := fresh("PUT", h.do(http.MethodPut, "credentials", c1, theirCredentials("token-b-2", emsp.versionsURL())))
+	if modules(c1) != ocpi.AccessNone || modules(c2) != ocpi.AccessModules {
+		t.Error("after PUT the old TOKEN_C still works or the new one does not")
+	}
+
+	// A restart reads it back from state.json.
+	again := newHarnessOn(t, store, &syncBuffer{}, generated)
+	if again.reg.Authenticator().Access(c2) != ocpi.AccessModules {
+		t.Error("the generated TOKEN_C did not survive a restart")
+	}
+
+	if r := h.do(http.MethodDelete, "credentials", c2, nil); r.env.StatusCode != 1000 {
+		t.Fatalf("DELETE: %+v", r.env)
+	}
+	c3 := fresh("second POST", h.do(http.MethodPost, "credentials", h.cfg.OCPI.TokenA, theirCredentials(tokenB, emsp.versionsURL())))
+	if modules(c2) != ocpi.AccessNone || modules(c3) != ocpi.AccessModules {
+		t.Error("after registering again the old TOKEN_C still works or the new one does not")
+	}
+}
+
+// TestConfiguredTokenCIsTheDeviation pins the other way: with ocpi.token_c
+// set, POST and PUT hand out that token every time, which OCPI does not
+// allow. It is what the setting is for, and it stays off by default.
+func TestConfiguredTokenCIsTheDeviation(t *testing.T) {
+	t.Parallel()
+	h, emsp := newHarness(t), newFakeEMSP(t)
+	r := h.do(http.MethodPost, "credentials", h.cfg.OCPI.TokenA, theirCredentials(tokenB, emsp.versionsURL()))
+	if got := decodeCreds(t, r).Token; got != h.cfg.OCPI.TokenC {
+		t.Errorf("POST handed out %q, want the configured token_c", got)
+	}
+	r = h.do(http.MethodPut, "credentials", h.cfg.OCPI.TokenC, theirCredentials("token-b-2", emsp.versionsURL()))
+	if got := decodeCreds(t, r).Token; got != h.cfg.OCPI.TokenC {
+		t.Errorf("PUT handed out %q, want the configured token_c", got)
+	}
+	if reg := h.store.Get().OCPI; reg == nil || reg.TokenC != "" {
+		t.Errorf("a configured token_c was stored: %+v", reg)
+	}
+}
+
+// TestOlderRegistrationKeepsTheConfiguredToken: a registration stored by a
+// cpms before TOKEN_C was generated has none, and the configured token_c
+// still opens it.
+func TestOlderRegistrationKeepsTheConfiguredToken(t *testing.T) {
+	t.Parallel()
+	store := statetest.New(t)
+	if err := store.Update(func(st *state.State) error {
+		st.OCPI = &state.OCPIRegistration{TokenB: tokenB, Roles: []state.PartyRole{{Role: "EMSP", CountryCode: "NL", PartyID: "ABC"}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarnessOn(t, store, &syncBuffer{})
+	if h.reg.Authenticator().Access(h.cfg.OCPI.TokenC) != ocpi.AccessModules {
+		t.Error("the configured token_c does not open an older registration")
+	}
+	// Without a configured one, nothing does: the partner registers again.
+	g := newHarnessOn(t, store, &syncBuffer{}, generated)
+	if g.reg.Authenticator().Access("") != ocpi.AccessNone || g.reg.Authenticator().Access(h.cfg.OCPI.TokenC) != ocpi.AccessNone {
+		t.Error("an older registration without a token_c opens with an empty or unconfigured token")
 	}
 }
