@@ -24,6 +24,9 @@ served cannot disagree. There is no TLS: this is a LAN tool, by decision.
 | `GET` | [`/2.3.0/locations/{location_id}`](#get-a-location) | C | One Location |
 | `GET` | [`/2.3.0/locations/{location_id}/{evse_uid}`](#get-an-evse) | C | One EVSE |
 | `GET` | [`/2.3.0/locations/{location_id}/{evse_uid}/{connector_id}`](#get-an-evse) | C | One Connector |
+| `GET` | [`/2.3.0/sessions`](#sessions) | C | The sessions in a date range |
+| `PUT` | [`/2.3.0/sessions/{session_id}/charging_preferences`](#sessions) | C | Answered `404`, `2001`: no EVSE has the capability |
+| `GET` | [`/2.3.0/cdrs`](#cdrs) | C | The CDRs in a date range |
 | `GET` `PUT` `PATCH` | [`/2.3.0/tokens/{country_code}/{party_id}/{token_uid}`](#tokens) | C | The partner's tokens: read, create or replace, change |
 | `POST` | [`/2.3.0/commands/{command}`](#commands) | C | `RESERVE_NOW`, `CANCEL_RESERVATION`, `START_SESSION`, `STOP_SESSION`, `UNLOCK_CONNECTOR` |
 
@@ -104,11 +107,12 @@ with a 2xxx or 3xxx `status_code`.
 |---|---|---|
 | 200 | `1000` | Success |
 | 400 | `2001` | A body that is not one JSON value: not JSON, empty, or text after the value |
-| 200 | `2001` | Valid JSON that is not a valid object: a field of the wrong type, a missing or invalid field (credentials, commands, including a `response_url` that is not on the partner's host); a malformed `date_from`/`date_to`, a negative or non-numeric `offset`, a `limit` below 1 |
+| 200 | `2001` | Valid JSON that is not a valid object: a field of the wrong type, a missing or invalid field (credentials, commands, including a `response_url` that is not on the partner's host); a malformed `date_from`/`date_to`, a negative or non-numeric `offset`, a `limit` below 1; no `date_from` on the Sessions list |
 | 401 | `2000` | Missing or wrong token |
 | 404 | `2003` | A `GET` of an unknown location, EVSE or connector |
+| 404 | `2001` | `PUT .../charging_preferences`: no EVSE has `CHARGING_PREFERENCES_CAPABLE`, or the session is unknown |
 | 404 | `2000` | A path that is no OCPI endpoint |
-| 405 | `2000` | A method the endpoint does not have (locations: all but `GET`; commands: all but `POST`). Credentials: a method the registration state does not allow, as the specification says. Carries `Allow` |
+| 405 | `2000` | A method the endpoint does not have (locations, sessions list and CDRs: all but `GET`; commands: all but `POST`). Credentials: a method the registration state does not allow, as the specification says. Carries `Allow` |
 | 413 | `2000` | A body over 1 MiB, which is not read to its end |
 | 404 | `2004` | Unknown token, on a tokens `GET` |
 | 200 | `2004` | Unknown token, on a tokens `PATCH` |
@@ -160,8 +164,12 @@ GET /2.3.0
   "data": {
     "version": "2.3.0",
     "endpoints": [
+      { "identifier": "cdrs", "role": "SENDER", "url": "http://192.168.1.10:8080/ocpi/2.3.0/cdrs" },
+      { "identifier": "commands", "role": "RECEIVER", "url": "http://192.168.1.10:8080/ocpi/2.3.0/commands" },
       { "identifier": "credentials", "role": "SENDER", "url": "http://192.168.1.10:8080/ocpi/2.3.0/credentials" },
-      { "identifier": "locations", "role": "SENDER", "url": "http://192.168.1.10:8080/ocpi/2.3.0/locations" }
+      { "identifier": "locations", "role": "SENDER", "url": "http://192.168.1.10:8080/ocpi/2.3.0/locations" },
+      { "identifier": "sessions", "role": "SENDER", "url": "http://192.168.1.10:8080/ocpi/2.3.0/sessions" },
+      { "identifier": "tokens", "role": "RECEIVER", "url": "http://192.168.1.10:8080/ocpi/2.3.0/tokens" }
     ]
   },
   "status_code": 1000,
@@ -331,6 +339,56 @@ regard to case, as OCPI's `CiString` requires.
 | Connector `last_updated` | The config file's modification time, read at startup. |
 | EVSE `last_updated` | The later of that and its last status change. Repeats that change nothing do not move it. |
 | Location `last_updated` | The latest of all. |
+
+---
+
+## Sessions
+
+Spec: [Sessions module](https://github.com/ocpi/ocpi/blob/release-2.3.0-bugfixes/mod_sessions.asciidoc)
+(sender interface, the pull model). How cpms [pushes](../guides/ocpi-sessions.md) sessions, and what
+[`GET`](../guides/ocpi-sessions.md#pull-sessions-with-get) serves, is in the guide.
+
+```
+GET /2.3.0/sessions?date_from={date_from}
+```
+
+| Query parameter | Default | |
+|---|---|---|
+| `date_from` | | **Required.** Inclusive, on the Session's `last_updated` |
+| `date_to` | | Exclusive |
+| `offset` | `0` | |
+| `limit` | `100` | Maximum 100 |
+
+The headers are those of [List locations](#list-locations). `data` is an array of Session objects,
+oldest start first, of the sessions that are shareable: those with an eMSP token, on an EVSE in the
+config.
+
+```
+PUT /2.3.0/sessions/{session_id}/charging_preferences
+```
+
+Always HTTP 404 with status `2001`: no EVSE of cpms has `CHARGING_PREFERENCES_CAPABLE`.
+
+---
+
+## CDRs
+
+Spec: [CDRs module](https://github.com/ocpi/ocpi/blob/release-2.3.0-bugfixes/mod_cdrs.asciidoc)
+(sender interface). See [Send CDRs to the partner](../guides/ocpi-cdrs.md#pull-cdrs-with-get).
+
+```
+GET /2.3.0/cdrs
+```
+
+| Query parameter | Default | |
+|---|---|---|
+| `date_from` | | Inclusive, on the CDR's `last_updated` (its creation) |
+| `date_to` | | Exclusive |
+| `offset` | `0` | |
+| `limit` | `100` | Maximum 100 |
+
+The headers are those of [List locations](#list-locations). `data` is an array of CDR objects,
+oldest first, every CDR cpms holds.
 
 ---
 

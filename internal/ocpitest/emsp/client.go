@@ -345,7 +345,7 @@ func (e *EMSP) checkPage(c *check, cs CallSpec, out *Response) {
 		if err != nil {
 			continue
 		}
-		if q.Get("date_from") != "" && errF == nil && at.Before(from.Truncate(time.Second)) {
+		if q.Get("date_from") != "" && errF == nil && at.Before(from) {
 			c.fail("object last_updated before date_from (inclusive)", refPaginatedReq, fmt.Sprintf("data[%d].last_updated", i), m["last_updated"])
 		}
 		if q.Get("date_to") != "" && errTo == nil && !at.Before(to) {
@@ -547,7 +547,9 @@ func (e *EMSP) OurCredentials(token string) map[string]any { return e.ourCredent
 
 // ---- Pulls ----
 
-// PullQuery is the paginated GET's parameters; zero values are left out.
+// PullQuery is the paginated GET's parameters; zero values are left out. The
+// dates are sent with milliseconds ("Fractional seconds MAY be used"), so that
+// a scenario can test the boundaries of the range on the real timestamps.
 type PullQuery struct {
 	DateFrom, DateTo time.Time
 	Offset, Limit    int
@@ -571,10 +573,10 @@ func (e *EMSP) Pull(ctx context.Context, module string, q PullQuery) ([]map[stri
 	}
 	v := url.Values{}
 	if !q.DateFrom.IsZero() {
-		v.Set("date_from", formatDateTime(q.DateFrom))
+		v.Set("date_from", formatDateTimeMillis(q.DateFrom))
 	}
 	if !q.DateTo.IsZero() {
-		v.Set("date_to", formatDateTime(q.DateTo))
+		v.Set("date_to", formatDateTimeMillis(q.DateTo))
 	}
 	if q.Offset > 0 {
 		v.Set("offset", strconv.Itoa(q.Offset))
@@ -587,6 +589,7 @@ func (e *EMSP) Pull(ctx context.Context, module string, q PullQuery) ([]map[stri
 		next += "?" + v.Encode()
 	}
 	var all []map[string]any
+	var totals []string
 	for pages := 0; next != ""; pages++ {
 		if pages > 1000 {
 			return all, errors.New("emsp: more than 1000 pages; the Link does not advance")
@@ -599,13 +602,49 @@ func (e *EMSP) Pull(ctx context.Context, module string, q PullQuery) ([]map[stri
 		if resp.StatusCode != 1000 {
 			return all, fmt.Errorf("emsp: GET %s: HTTP %d, status_code %d", next, resp.HTTPStatus, resp.StatusCode)
 		}
+		e.mu.Lock()
+		if e.pulled == nil {
+			e.pulled = map[string]int{}
+		}
+		e.pulled[module]++
+		e.mu.Unlock()
 		all = append(all, resp.List()...)
+		totals = append(totals, resp.Header.Get("X-Total-Count"))
 		next = ""
 		if m := linkRe.FindStringSubmatch(resp.Header.Get("Link")); m != nil {
 			next = m[1]
 		}
 	}
+	e.checkCrawl(module, base, q.Offset, all, totals)
 	return all, nil
+}
+
+// checkCrawl validates what a crawl over all pages returned, which no single
+// page shows: "multiple calls to the same URL (including query parameters)
+// result in the same objects being returned by the server", so no object
+// comes twice, and, when X-Total-Count stayed the same on every page (nothing
+// was created meanwhile), it is the number of objects the crawl got, plus those
+// before the offset it started at.
+func (e *EMSP) checkCrawl(module, base string, offset int, all []map[string]any, totals []string) {
+	c := e.newCheck(DirResponse, module, "GET "+base+" (all pages)")
+	seen := map[string]bool{}
+	for i, o := range all {
+		key := fmt.Sprint(o["country_code"], "/", o["party_id"], "/", o["id"])
+		if seen[key] {
+			c.fail("an object comes on two pages of one crawl: the sequence of objects must not change between calls", refPagination, fmt.Sprintf("data[%d]", i), key)
+		}
+		seen[key] = true
+	}
+	same := len(totals) > 0
+	for _, t := range totals {
+		same = same && t == totals[0]
+	}
+	if same {
+		if n, err := strconv.Atoi(totals[0]); err == nil && n != offset+len(all) {
+			c.fail(fmt.Sprintf("X-Total-Count is %d on every page, but the pages hold %d objects from offset %d", n, len(all), offset), refPagination, "X-Total-Count", totals[0])
+		}
+	}
+	c.commit()
 }
 
 // GetObject GETs one object of a CPO Sender module, e.g.

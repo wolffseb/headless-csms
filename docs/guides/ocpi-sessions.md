@@ -158,7 +158,7 @@ goes for a session on an EVSE that is not in config, and for one whose command's
 | No registration, or no `sessions` receiver | Nothing is sent. Sessions are recorded all the same. |
 
 Sessions that were completed before a restart are not sent again: the partner reads them with
-`GET` once that interface exists, and OCPI says [messages should not be
+[`GET`](#pull-sessions-with-get), and OCPI says [messages should not be
 queued](https://github.com/ocpi/ocpi/blob/release-2.3.0-bugfixes/transport_and_format.asciidoc).
 
 Each session has its own sender, so a partner that is slow for one does not hold up another,
@@ -184,7 +184,57 @@ Core keeps every active session and the newest **200 completed** ones (by `last_
 memory and in `state.json`, `version` 4 and up (`sessions`). The partner that was away longer
 than that cannot fetch older ones. Unlike `transactions`, which holds active ones only, this
 is a history. It is also what the Sessions sender interface (`GET` with `date_from` and
-`date_to`) will be served from; that is not built yet.
+`date_to`) is [served from](#pull-sessions-with-get).
+
+## Pull sessions with `GET`
+
+Besides the push, cpms serves the Sessions **Sender interface** (`sessions` with role `SENDER` in
+the version details), so that a partner can fetch what it missed, or check what it has:
+
+```
+GET {sessions}?date_from=...&[date_to=...]&[offset=...]&[limit=...]
+```
+
+| Parameter | |
+|---|---|
+| `date_from` | **Required.** Only sessions with `last_updated` at or after it. |
+| `date_to` | Optional. Only sessions with `last_updated` before it. |
+| `offset` | The first object returned; default 0. |
+| `limit` | The most objects on a page; default and maximum 100 (`X-Limit` says what applied). |
+
+- The filters apply to the real `last_updated`, milliseconds included, not to the second it is
+  written with, so a partner that polls with `date_from` set to its last poll (fraction
+  included) gets the change made later in the same second.
+- The sessions are those of [what is kept](#what-is-kept): every active session, and the newest
+  completed ones. Each is the whole Session object, as a `PUT` sends it. An active session is
+  served as it is at that moment.
+- Only sessions a partner can be sent: a session that has no
+  [eMSP token](#sessions-without-an-emsp-token) is not served, as it is not pushed.
+- The oldest come first, **by when the session started**, with the id breaking a tie. A
+  session's `last_updated` changes as it runs, so it cannot order pages that must stay the same
+  between calls. The answer carries `X-Total-Count` (all that match, without `limit` and
+  `offset`), `X-Limit`, and `Link: <...>; rel="next"` with the filters kept, unless it is the
+  last page.
+- A wrong parameter (not a date, a negative `offset`, a `limit` below 1, or no `date_from`) is
+  HTTP 200 with OCPI status `2001`.
+
+!!! note "`date_from` is required"
+    The parameter table of the Sessions module marks `date_from` as required (the CDRs and
+    Locations tables do not), although the module's own example URLs leave it out
+    (`.../sessions/?offset=50`). cpms follows the table, the stricter reading, and answers a
+    request without `date_from` with `2001` and a message that says so.
+
+The module needs `TOKEN_C`, so only the registered partner can read it.
+
+### Charging preferences
+
+The same endpoint has a `PUT {sessions}/{session_id}/charging_preferences`, with which the partner
+sets the driver's [Charging Preferences](https://github.com/ocpi/ocpi/blob/release-2.3.0-bugfixes/mod_sessions.asciidoc)
+for a running session. cpms does no smart charging from a driver's preferences, so no EVSE has the
+capability `CHARGING_PREFERENCES_CAPABLE`, and the specification says what to answer then:
+**HTTP 404 with OCPI status `2001`**. cpms answers so for every session, and for a session id it
+does not have (the specification names no other answer for that). A body that is not JSON is HTTP
+400, as everywhere.
 
 ## Not done
 
@@ -192,5 +242,5 @@ is a history. It is also what the Sessions sender interface (`GET` with `date_fr
   used: a session exists from the OCPP `StartTransaction`. In particular a
   **reservation does not create a Session** (`RESERVATION`), which the spec says a sender
   SHALL do: a reservation is not a transaction, and cpms has no session object before one.
-- `total_cost` (it is in the [CDR](ocpi-cdrs.md) that follows), `meter_id` and charging preferences (`PUT .../charging_preferences`).
+- `total_cost` (it is in the [CDR](ocpi-cdrs.md) that follows), `meter_id`, and charging preferences (the `PUT` is [answered](#charging-preferences), with `404`, because no EVSE has the capability).
 - `cpms status` does not show the session push.
