@@ -396,9 +396,11 @@ func (s *Service) startSessionLocked(cp *chargePointState, tx *Transaction, res 
 		// A token the eMSP pushed: the session started on its whitelist, or
 		// on a tag cpms accepted for another reason that happens to be one
 		// of the eMSP's cards. Either way cpms asked nobody.
+		// The method stays what it is: WHITELIST by default, or what the
+		// authorization that named no token said (AUTH_REQUEST).
 		if t, ok := s.rfidTokenLocked(tx.IDTag); ok {
 			c := t.CdrToken()
-			se.Token, se.AuthMethod = &c, AuthWhitelist
+			se.Token = &c
 		}
 	}
 	if se.Token == nil && s.resolver != nil {

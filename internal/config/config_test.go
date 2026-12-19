@@ -218,6 +218,19 @@ func TestInvalidConfigsNameTheOffendingField(t *testing.T) {
 		},
 		wantPaths: []string{"location.name"},
 	}, {
+		name:      "authorize timeout that is not a duration",
+		mutate:    rep("  push:\n", "  authorize_timeout: soon\n  push:\n", 1),
+		wantPaths: []string{"ocpi.authorize_timeout"},
+	}, {
+		name:      "authorize timeout of zero",
+		mutate:    rep("  push:\n", "  authorize_timeout: 0s\n  push:\n", 1),
+		wantPaths: []string{"ocpi.authorize_timeout"},
+	}, {
+		// The station must always get an answer well inside its own wait.
+		name:      "authorize timeout longer than a station waits",
+		mutate:    rep("  push:\n", "  authorize_timeout: 21s\n  push:\n", 1),
+		wantPaths: []string{"ocpi.authorize_timeout"},
+	}, {
 		name:      "negative push retries",
 		mutate:    rep("max_retries: 5", "max_retries: -1", 1),
 		wantPaths: []string{"ocpi.push.max_retries"},
@@ -449,6 +462,7 @@ func TestLoadAppliesDefaults(t *testing.T) {
 		{"call_timeout", cfg.Chargers[0].CallTimeout.Duration(), config.DefaultCallTimeout},
 		{"ocpp_bind", cfg.Server.OCPPBind, config.DefaultOCPPBind},
 		{"ocpi_bind", cfg.Server.OCPIBind, config.DefaultOCPIBind},
+		{"authorize_timeout", cfg.OCPI.AuthorizeTimeout.Duration(), config.DefaultAuthorizeTimeout},
 		{"push.debounce", cfg.OCPI.Push.Debounce.Duration(), config.DefaultPushDebounce},
 		{"push.max_retries", cfg.OCPI.Push.MaxRetries, config.DefaultPushMaxRetries},
 		{"currency", cfg.OCPI.Currency, config.DefaultCurrency},

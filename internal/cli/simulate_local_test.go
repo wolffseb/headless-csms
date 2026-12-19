@@ -61,8 +61,10 @@ func TestSimulateChargerStdinDrivesTheStation(t *testing.T) {
 	waitForOutput(t, csmsOut, "transaction 1 stopped")
 
 	send("start 1 NOBODY", "start 1 NOBODY: refused: start refused by the csms (Invalid)\n")
-	send("start 1", "start 1: started, transaction 2\n")
-	send("unplug 1", "unplug 1: stopped transaction 2 (EVDisconnected)\n")
+	// The refused start was given transaction 2 (OCPP 1.6 has the CSMS assign
+	// an id whatever the tag status), so the next session is 3.
+	send("start 1", "start 1: started, transaction 3\n")
+	send("unplug 1", "unplug 1: stopped transaction 3 (EVDisconnected)\n")
 	send("stop 1", "stop 1: refused: no session on the connector\n")
 	send("tap x", `error: "x" is not a connector number`)
 	send("dance 1", `error: unknown command "dance"`)

@@ -291,6 +291,13 @@ func (c *Config) validateOCPI(v *validator) {
 		}
 	}
 
+	if err := o.AuthorizeTimeout.parse(); err != nil {
+		v.add("ocpi.authorize_timeout", "%q is not a duration; want e.g. \"5s\"", o.AuthorizeTimeout.raw)
+	} else if d := o.AuthorizeTimeout.dur; d <= 0 || d > MaxAuthorizeTimeout {
+		v.add("ocpi.authorize_timeout", "must be more than 0 and at most %s, so that the station always gets an answer; got %s",
+			MaxAuthorizeTimeout, o.AuthorizeTimeout.raw)
+	}
+
 	if err := o.Push.Debounce.parse(); err != nil {
 		v.add("ocpi.push.debounce", "%q is not a duration; want e.g. \"500ms\"", o.Push.Debounce.raw)
 	} else if o.Push.Debounce.dur < 0 {
