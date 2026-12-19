@@ -241,6 +241,8 @@ type rig struct {
 
 	mu       sync.Mutex
 	backoffs []int
+	// backoffBase is the first wait of the recorded backoff; zero means 1s.
+	backoffBase time.Duration
 	// defaultBackoff makes the sender use its own backoff, capped by config.
 	defaultBackoff bool
 }
@@ -341,7 +343,11 @@ func (r *rig) startSender(log *slog.Logger) {
 			r.mu.Lock()
 			r.backoffs = append(r.backoffs, retry)
 			r.mu.Unlock()
-			return time.Second << (retry - 1)
+			base := r.backoffBase
+			if base == 0 {
+				base = time.Second
+			}
+			return base << (retry - 1)
 		}
 	}
 	s, err := cdrs.New(opts)

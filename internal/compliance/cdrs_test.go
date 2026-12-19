@@ -93,9 +93,13 @@ func TestScenarioCDRAfterASession(t *testing.T) {
 	}
 	// The mock has the CDR as soon as cpms is answered; cpms notes it a moment
 	// later.
-	m.WaitFor(t, "cpms to list the CDR as accepted", 10*time.Second, func() bool {
-		return strings.Contains(r.mustCLI("cdr", "list"), "accepted")
-	})
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(r.mustCLI("cdr", "list"), "accepted") {
+		if time.Now().After(deadline) {
+			t.Fatalf("cpms does not list the CDR as accepted:\n%s", r.mustCLI("cdr", "list"))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // checkCDRAgainstSession compares the CDR with the Session the mock holds

@@ -532,6 +532,10 @@ func TestACDRWaitsForAPartnerThatCanTakeIt(t *testing.T) {
 func TestARegistrationEndsTheBackoff(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
+	// The backoff is an hour: only the registration can bring the retry
+	// forward, by the debounce.
+	r.backoffBase = time.Hour
+	r.restart()
 	r.register()
 	r.emsp.setAnswers(func(n int) answer {
 		if n == 1 {
@@ -545,9 +549,7 @@ func TestARegistrationEndsTheBackoff(t *testing.T) {
 	r.waitTimer(1)
 
 	r.reregister()
-	eventually(t, "the sender to arm the debounce", func() bool { return r.clk.Pending() >= 1 })
-	r.clk.Advance(r.debounce)
-	r.emsp.wait(2)
+	r.pump("the retry after the registration", func() bool { return len(r.emsp.got()) >= 2 })
 	r.waitState("17", core.CDRAccepted)
 }
 
