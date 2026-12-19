@@ -24,13 +24,18 @@ served cannot disagree. There is no TLS: this is a LAN tool, by decision.
 | `GET` | [`/2.3.0/locations/{location_id}`](#get-a-location) | C | One Location |
 | `GET` | [`/2.3.0/locations/{location_id}/{evse_uid}`](#get-an-evse) | C | One EVSE |
 | `GET` | [`/2.3.0/locations/{location_id}/{evse_uid}/{connector_id}`](#get-an-evse) | C | One Connector |
+| `GET` `PUT` `PATCH` | [`/2.3.0/tokens/{country_code}/{party_id}/{token_uid}`](#tokens) | C | The partner's tokens: read, create or replace, change |
 | `POST` | [`/2.3.0/commands/{command}`](#commands) | C | `RESERVE_NOW`, `CANCEL_RESERVATION`, `START_SESSION`, `STOP_SESSION`, `UNLOCK_CONNECTOR` |
 
 cpms also **calls the partner**: it sends every EVSE status change as a `PATCH` to the
 partner's Locations receiver, every session as a `PUT` and `PATCH` to its Sessions receiver,
-and it posts the result of every command to the command's `response_url`. See
+it sends every finished session's CDR as a `POST` to its CDRs receiver, it asks the partner's
+Tokens interface whether a card may be used
+([real-time authorization](../guides/ocpi-tokens.md#real-time-authorization)), and it posts the result of every command to the command's `response_url`. See
 [Push status to the partner](../guides/ocpi-push.md),
-[Push sessions to the partner](../guides/ocpi-sessions.md) and
+[Push sessions to the partner](../guides/ocpi-sessions.md),
+[Send CDRs to the partner](../guides/ocpi-cdrs.md),
+[Take tokens from the partner](../guides/ocpi-tokens.md) and
 [Take commands from the partner](../guides/ocpi-commands.md). [What cpms calls](#what-cpms-calls-at-the-partner)
 is listed at the end of this page.
 
@@ -105,6 +110,11 @@ with a 2xxx or 3xxx `status_code`.
 | 404 | `2000` | A path that is no OCPI endpoint |
 | 405 | `2000` | A method the endpoint does not have (locations: all but `GET`; commands: all but `POST`). Credentials: a method the registration state does not allow, as the specification says. Carries `Allow` |
 | 413 | `2000` | A body over 1 MiB, which is not read to its end |
+| 404 | `2004` | Unknown token, on a tokens `GET` |
+| 200 | `2004` | Unknown token, on a tokens `PATCH` |
+| 404 | `2000` | A tokens request for a party that is not an `EMSP` role of the registered partner |
+| 200 | `2001` | A tokens body that is JSON but not a valid Token, or does not match the URL, or a `PATCH` without `last_updated` |
+| 201 | `1000` | A token was created by `PUT` |
 | 200 | `2003` | A command for a location that is not ours (the `CommandResponse` is in `data`) |
 | 200 | `2000` | Credentials: another registration change is in progress; retry shortly |
 | 200 | `3000` | Credentials: the registration could not be stored |
@@ -360,6 +370,25 @@ is one whose `response_url` is not on a host the registered partner gave at regi
 
 ---
 
+## Tokens
+
+Spec: [Tokens module](https://github.com/ocpi/ocpi/blob/release-2.3.0-bugfixes/mod_tokens.asciidoc)
+(receiver interface). The full story, with what the station is told, is in
+[Take tokens from the partner](../guides/ocpi-tokens.md).
+
+```
+GET   /2.3.0/tokens/{country_code}/{party_id}/{token_uid}[?type={type}]
+PUT   /2.3.0/tokens/{country_code}/{party_id}/{token_uid}[?type={type}]
+PATCH /2.3.0/tokens/{country_code}/{party_id}/{token_uid}[?type={type}]
+```
+
+`country_code` and `party_id` are the partner's, as the Token's owner, and must be one of its
+`EMSP` roles. `type` is `RFID` unless given. `PUT` takes a whole Token and answers `201` (new)
+or `200` (replaced) with no `data`; `PATCH` takes the fields to change and must carry
+`last_updated`; `GET` answers the Token as stored.
+
+---
+
 ## Limits
 
 | | |
@@ -378,7 +407,7 @@ request id and correlation id.
 ## What cpms calls at the partner
 
 All calls carry `Authorization: Token <base64 of TOKEN_B>`, a fresh `X-Request-ID` and an
-`X-Correlation-ID`. The Sessions calls (the last two rows) also carry the
+`X-Correlation-ID`. The calls to a functional module (sessions, CDRs, tokens) also carry the
 routing headers of a functional module, `OCPI-from-country-code` and `OCPI-from-party-id` (ours) and
 `OCPI-to-country-code` and `OCPI-to-party-id` (the partner's `EMSP` role from its
 credentials, left out if it registered none).
@@ -390,6 +419,8 @@ credentials, left out if it registered none).
 | `POST {response_url}` | the command's own URL | the result of a command. [Commands](../guides/ocpi-commands.md) |
 | `PUT {sessions}/{country_code}/{party_id}/{session_id}` | `sessions` RECEIVER | the session has not been sent yet, or a `PATCH` failed. [Push sessions](../guides/ocpi-sessions.md) |
 | `PATCH {sessions}/{country_code}/{party_id}/{session_id}` | `sessions` RECEIVER | the session changes: `kwh`, new `charging_periods`, `status`, `end_date_time`, always `last_updated` |
+| `POST {cdrs}` | `cdrs` RECEIVER | a session completed: its CDR, again until the partner accepts it, and on `cpms cdr resend` and `cpms cdr credit`. The partner's answer carries the CDR's URL in `Location`. [Send CDRs](../guides/ocpi-cdrs.md) |
+| `POST {tokens}/{token_uid}/authorize?type=RFID` | `tokens` SENDER | a station sends `Authorize`, or `StartTransaction` for a tag cpms does not accept, with body `{ "location_id", "evse_uids" }`; one call per card, held for two minutes. [Real-time authorization](../guides/ocpi-tokens.md#real-time-authorization) |
 
 `{country_code}` and `{party_id}` are ours (`ocpi.country_code`, `ocpi.party_id`), as the
 objects' owner.

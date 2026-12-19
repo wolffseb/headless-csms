@@ -81,6 +81,17 @@ type Registrar struct {
 	// is closed when it is done. It is the single-flight "registration in
 	// progress" state: other changes are refused, Unregister waits on it.
 	inflight chan struct{}
+	// onRegistered are called after a registration is stored (see OnRegistered).
+	onRegistered []func()
+
+	// gate makes "is this registration still the current one?" and "end it"
+	// atomic for the senders (see Begin). It is only held for a state read or
+	// write and a context cancel. Taken after mu, never before.
+	gate sync.Mutex
+	// calls are the cancel funcs of the calls opened with Begin that have not
+	// finished, cancelled synchronously when the registration ends. Guarded by
+	// gate.
+	calls map[*struct{}]context.CancelFunc
 	// versionsURL is ours. Mount sets it before the server starts, and it is
 	// only read after.
 	versionsURL string
@@ -232,6 +243,57 @@ func (r *Registrar) Registered() time.Time {
 	return time.Time{}
 }
 
+// Begin opens a call to the partner that belongs to one registration, which a
+// sender read as the RegisteredAt of Registration() (or Registered()). It
+// reports false when that registration is no longer the current one: the call
+// is not made. Otherwise the returned context ends when the registration does,
+// so a request that is on the wire when the partner unregisters, or the
+// operator does, is cancelled, and none starts after.
+//
+// credentials.asciidoc § DELETE Method: "Both parties must end any automated
+// communication." Without this a sender that had read the registration before
+// the unregistration went on to send its request after it. The call that is
+// already inside the transport's hands when the context ends cannot be
+// recalled, but it is not waited for either. The caller calls the returned
+// cancel func when its call is done.
+func (r *Registrar) Begin(ctx context.Context, registration time.Time) (context.Context, context.CancelFunc, bool) {
+	r.gate.Lock()
+	reg := r.opts.Store.Get().OCPI
+	if reg == nil || !reg.RegisteredAt.Equal(registration) {
+		r.gate.Unlock()
+		return ctx, func() {}, false
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	key := new(struct{})
+	if r.calls == nil {
+		r.calls = map[*struct{}]context.CancelFunc{}
+	}
+	r.calls[key] = cancel
+	r.gate.Unlock()
+
+	return rctx, func() {
+		r.gate.Lock()
+		delete(r.calls, key)
+		r.gate.Unlock()
+		cancel()
+	}, true
+}
+
+// clearRegistration ends the registration: the calls that belong to it are
+// cancelled and the state is cleared, as one step as far as Begin can see.
+func (r *Registrar) clearRegistration() error {
+	r.gate.Lock()
+	defer r.gate.Unlock()
+	for key, cancel := range r.calls {
+		cancel()
+		delete(r.calls, key)
+	}
+	return r.opts.Store.Update(func(st *state.State) error {
+		st.OCPI = nil
+		return nil
+	})
+}
+
 // ClientFor is Client for a call that belongs to one registration, which
 // Registered returned when the call was caused: a command's result, or the end
 // of a reservation. It reports false if that registration is no longer the
@@ -362,11 +424,7 @@ func (r *Registrar) forget(ctx context.Context) (*state.OCPIRegistration, error)
 			if reg == nil {
 				return nil, errNotRegistered
 			}
-			err := r.opts.Store.Update(func(st *state.State) error {
-				st.OCPI = nil
-				return nil
-			})
-			return reg, err
+			return reg, r.clearRegistration()
 		}
 		done := r.inflight
 		r.mu.Unlock()
@@ -408,6 +466,13 @@ func SessionsEndpoint(reg *state.OCPIRegistration) (string, bool) {
 	return ep.URL, ok
 }
 
+// CDRsEndpoint is the counterparty's CDRs receiver, which CDRs are POSTed to,
+// if it has one.
+func CDRsEndpoint(reg *state.OCPIRegistration) (string, bool) {
+	ep, ok := findEndpoint(reg.Endpoints, "cdrs", string(ocpi.RoleReceiver))
+	return ep.URL, ok
+}
+
 // EMSPRole is the role the counterparty registered as eMSP, whose country
 // code and party id address the routing headers of what is sent to it. It
 // reports false when the counterparty registered no eMSP role.
@@ -418,6 +483,14 @@ func EMSPRole(reg *state.OCPIRegistration) (state.PartyRole, bool) {
 		}
 	}
 	return state.PartyRole{}, false
+}
+
+// TokensEndpoint is the counterparty's Tokens SENDER interface, which a
+// real-time authorization is asked at (POST {url}/{token_uid}/authorize), if it
+// has one.
+func TokensEndpoint(reg *state.OCPIRegistration) (string, bool) {
+	ep, ok := findEndpoint(reg.Endpoints, "tokens", string(ocpi.RoleSender))
+	return ep.URL, ok
 }
 
 // findEndpoint looks up a module endpoint; an empty role matches any.
@@ -606,10 +679,7 @@ func (r *Registrar) serveDelete(w http.ResponseWriter, req *http.Request) {
 	if r.busy(w) {
 		return
 	}
-	if err := r.opts.Store.Update(func(st *state.State) error {
-		st.OCPI = nil
-		return nil
-	}); err != nil {
+	if err := r.clearRegistration(); err != nil {
 		r.log.Error("ocpi unregistration could not be stored", "error", err)
 		ocpi.WriteStatus(w, ocpi.StatusServerError, "unregistration could not be stored", nil)
 		return
@@ -629,7 +699,24 @@ func (r *Registrar) notAllowed(w http.ResponseWriter, registered bool, msg strin
 	ocpi.WriteError(w, http.StatusMethodNotAllowed, ocpi.StatusClientError, msg)
 }
 
+// OnRegistered calls fn after every registration and registration update the
+// partner makes, once it is stored. Whatever waits for a partner (CDRs that
+// cannot be delivered yet) wakes on it. fn must not block.
+func (r *Registrar) OnRegistered(fn func()) {
+	r.mu.Lock()
+	r.onRegistered = append(r.onRegistered, fn)
+	r.mu.Unlock()
+}
+
 func (r *Registrar) logRegistered(msg string, reg *state.OCPIRegistration) {
+	r.mu.Lock()
+	hooks := append([]func(){}, r.onRegistered...)
+	r.mu.Unlock()
+	defer func() {
+		for _, fn := range hooks {
+			fn()
+		}
+	}()
 	r.log.Info(msg, "party", Party(reg), "versions_url", reg.VersionsURL, "endpoints", len(reg.Endpoints))
 	if _, ok := PushEndpoint(reg); !ok {
 		// Pull-only is a valid integration; it just means nothing to push to.

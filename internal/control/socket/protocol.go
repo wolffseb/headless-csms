@@ -47,6 +47,12 @@ const (
 	// OpOCPIUnregister forgets the OCPI registration, so the counterparty
 	// can register again with TOKEN_A.
 	OpOCPIUnregister Op = "ocpi-unregister"
+	// OpCDRList lists the CDRs core holds, with their send state.
+	OpCDRList Op = "cdr_list"
+	// OpCDRResend queues a CDR to be POSTed to the partner again.
+	OpCDRResend Op = "cdr_resend"
+	// OpCDRCredit makes the credit CDR of a CDR and queues it.
+	OpCDRCredit Op = "cdr_credit"
 )
 
 // Request is one line sent to the socket. Each connection carries exactly
@@ -86,6 +92,8 @@ type Request struct {
 	Schedule *ScheduleRequest `json:"schedule,omitempty"`
 	// Profile is the profile for profile_set.
 	Profile *Profile `json:"profile,omitempty"`
+	// CDRID names the CDR for cdr_resend and cdr_credit.
+	CDRID string `json:"cdr_id,omitempty"`
 }
 
 // LimitRequest is a single-limit profile. Exactly one of KW and Amps is set.
@@ -330,6 +338,70 @@ type OCPIStatus struct {
 	PushEndpoint string `json:"push_endpoint,omitempty"`
 	// Push is how the status push is doing. Nil when not registered.
 	Push *PushStatus `json:"push,omitempty"`
+	// CDRs is how the delivery of CDRs is doing. Nil when the CDR sender is
+	// not running.
+	CDRs *CDRStatus `json:"cdrs,omitempty"`
+}
+
+// CDRStatus is the health of the CDR sender.
+type CDRStatus struct {
+	// Pending is how many CDRs the partner has not accepted yet, and
+	// Rejected how many it refused for good.
+	Pending  int `json:"pending"`
+	Rejected int `json:"rejected"`
+	// LastSuccess is when the partner last accepted a CDR; nil if none yet.
+	LastSuccess *time.Time `json:"last_success,omitempty"`
+	// LastError is why the last failing attempt failed, and LastErrorAt when.
+	LastError   string     `json:"last_error,omitempty"`
+	LastErrorAt *time.Time `json:"last_error_at,omitempty"`
+}
+
+// CDRSummary is a CDR as `cpms cdr list --json` prints it, so its field names
+// are a public interface. Amounts are JSON numbers, exact, in the currency;
+// total_energy is in kWh.
+type CDRSummary struct {
+	ID        string `json:"id"`
+	SessionID string `json:"session_id"`
+	// State is "pending", "accepted" or "rejected".
+	State    string `json:"state"`
+	Attempts int    `json:"attempts"`
+	// LastAttemptAt is nil before the first attempt.
+	LastAttemptAt *time.Time `json:"last_attempt_at,omitempty"`
+	LastError     string     `json:"last_error,omitempty"`
+	// Unconfirmed is true when an attempt ended without an answer, so the
+	// partner may hold the CDR although cpms was never told.
+	Unconfirmed bool `json:"unconfirmed"`
+	// Location is the URL of the CDR at the partner, once it accepted it.
+	Location   string     `json:"location,omitempty"`
+	AcceptedAt *time.Time `json:"accepted_at,omitempty"`
+
+	Credit            bool        `json:"credit"`
+	CreditReferenceID string      `json:"credit_reference_id,omitempty"`
+	StartDateTime     time.Time   `json:"start_date_time"`
+	EndDateTime       time.Time   `json:"end_date_time"`
+	Currency          string      `json:"currency"`
+	TotalEnergy       json.Number `json:"total_energy"`
+	// TotalCost is the price before taxes, the taxes, and their sum.
+	TotalCost   CDRCost   `json:"total_cost"`
+	LastUpdated time.Time `json:"last_updated"`
+}
+
+// CDRCost is a total_cost, as exact numbers.
+type CDRCost struct {
+	BeforeTaxes json.Number `json:"before_taxes"`
+	Taxes       json.Number `json:"taxes"`
+	Total       json.Number `json:"total"`
+}
+
+// CDRListResult is the result of OpCDRList.
+type CDRListResult struct {
+	CDRs []CDRSummary `json:"cdrs"`
+}
+
+// CDRQueuedResult is the result of OpCDRResend and OpCDRCredit: the CDR that
+// was queued to be sent, which for a credit is the new one.
+type CDRQueuedResult struct {
+	CDR CDRSummary `json:"cdr"`
 }
 
 // PushStatus is the health of the OCPI status push.

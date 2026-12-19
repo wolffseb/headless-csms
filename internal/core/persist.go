@@ -8,7 +8,7 @@ import (
 )
 
 // persist writes the parts of the domain state that must survive a restart:
-// active reservations, active transactions, the OCPI sessions, the charging
+// active reservations, active transactions, the OCPI sessions and tokens, the charging
 // profile records and the id counters. Everything
 // else in the store (the OCPI registration) is left as it is.
 //
@@ -29,6 +29,8 @@ func (s *Service) persist() error {
 	nextReservation, nextTransaction, nextRemoteStart := s.nextReservationID, s.nextTransactionID, s.nextRemoteStartID
 	nextProfile := s.nextChargingProfileID
 	sessions := s.persistableSessionsLocked()
+	tokens := s.persistableTokensLocked()
+	cdrs := s.persistableCDRsLocked()
 	profiles := make([]state.ChargingProfile, 0, len(s.profiles))
 	for _, p := range s.profiles {
 		profiles = append(profiles, profileToState(p))
@@ -45,6 +47,8 @@ func (s *Service) persist() error {
 		st.NextChargingProfileID = nextProfile
 		st.ChargingProfiles = profiles
 		st.Sessions = sessions
+		st.Tokens = tokens
+		st.CDRs = cdrs
 		return nil
 	})
 }
@@ -157,7 +161,13 @@ func (s *Service) loadLocked(st state.State) (dropped bool) {
 		}
 	}
 
+	// The CDRs come first: a session completed below gets its CDR only if
+	// none was made for it.
+	s.loadCDRsLocked(st)
 	if s.loadSessionsLocked(st, restored) {
+		dropped = true
+	}
+	if s.loadTokensLocked(st) {
 		dropped = true
 	}
 
@@ -296,6 +306,7 @@ func (s *Service) loadSessionsLocked(st state.State, activeTx map[string]restore
 				"session_id", se.ID, "transaction_id", se.TransactionID)
 			se.Status, se.EndedAt = SessionCompleted, se.LastUpdated
 			se.LastUpdated = s.nextUpdatedLocked(se.LastUpdated)
+			s.sealCDRLocked(se)
 			changed = true
 		}
 	}

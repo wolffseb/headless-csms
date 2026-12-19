@@ -190,6 +190,14 @@ func (s *Service) StopTransaction(cpID, txID string, meterStop int, reason strin
 	s.mu.Lock()
 	cp := s.ensure(cpID)
 	tx, ok := cp.transactions[txID]
+	if ok && tx.Refused {
+		// The station ends a transaction cpms refused (see RefuseTransaction):
+		// it is matched, and there is nothing to close or to report.
+		cp.lastSeen = s.now()
+		out := *tx
+		s.mu.Unlock()
+		return out, true
+	}
 	if !ok || !tx.Active() {
 		s.mu.Unlock()
 		return Transaction{}, false

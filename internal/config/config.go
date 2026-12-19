@@ -120,7 +120,51 @@ type OCPI struct {
 	// Currency is the ISO 4217 code of the currency of this CPO's sessions
 	// (Session.currency). Optional, default EUR.
 	Currency string `yaml:"currency"`
-	Push     Push   `yaml:"push"`
+	// AuthorizeTimeout bounds the real-time authorization request cpms makes
+	// to the partner while a station waits for its Authorize or
+	// StartTransaction answer. Optional, default 5s.
+	AuthorizeTimeout Duration `yaml:"authorize_timeout"`
+	Push             Push     `yaml:"push"`
+	// Tariff is the static tariff every session is billed with. Nil means
+	// charging is free: CDRs then carry OCPI's Free of Charge tariff.
+	Tariff *Tariff `yaml:"tariff"`
+	CDRs   CDRs    `yaml:"cdrs"`
+}
+
+// Tariff is the one static tariff of the station, in the currency of
+// ocpi.currency. It becomes an OCPI Tariff in every CDR
+// (mod_tariffs.asciidoc, "Tariff Object"): one tariff element without
+// restrictions, with a price component for each price that is set. Prices
+// are per unit and exclude VAT; vat is added on top.
+type Tariff struct {
+	// ID is Tariff.id, a CiString(36).
+	ID string `yaml:"id"`
+	// EnergyPrice is per kWh. Zero is allowed.
+	EnergyPrice Decimal `yaml:"energy_price"`
+	// TimePrice is per hour of the session. Zero or unset: time is free.
+	TimePrice Decimal `yaml:"time_price"`
+	// FlatFee is charged once per session. Zero or unset: none.
+	FlatFee Decimal `yaml:"flat_fee"`
+	// VAT is the percentage added to every price, 0 to 100. Zero or unset:
+	// no VAT applies.
+	VAT Decimal `yaml:"vat"`
+	// EnergyStepSize is PriceComponent.step_size of the energy price, in Wh
+	// (the step_size multiplier of ENERGY). Unset means 1.
+	EnergyStepSize int `yaml:"energy_step_size"`
+	// TimeStepSize is step_size of the time price, in seconds (the multiplier
+	// of TIME). Unset means 1.
+	TimeStepSize int `yaml:"time_step_size"`
+}
+
+// CDRs tunes the CDR sender.
+type CDRs struct {
+	// MaxBackoff caps the wait between two attempts to send a CDR the partner
+	// did not accept. The wait doubles from one second up to this.
+	MaxBackoff Duration `yaml:"max_backoff"`
+	// RequestTimeout bounds one POST of a CDR: a partner that has not
+	// answered by then counts as not having answered, and the CDR is sent
+	// again.
+	RequestTimeout Duration `yaml:"request_timeout"`
 }
 
 // OCPIBusinessName is the name we register under: ocpi.business_name, else
@@ -225,6 +269,19 @@ const (
 	DefaultOCPIBind          = "0.0.0.0:8080"
 	DefaultPushDebounce      = 500 * time.Millisecond
 	DefaultPushMaxRetries    = 5
+	// DefaultAuthorizeTimeout is ocpi.authorize_timeout when it is left out:
+	// long enough for an eMSP across the internet, far below the 30 s or more a
+	// station waits for an answer.
+	DefaultAuthorizeTimeout = 5 * time.Second
+	// MaxAuthorizeTimeout is the longest ocpi.authorize_timeout accepted.
+	MaxAuthorizeTimeout = 20 * time.Second
+	// DefaultCDRMaxBackoff is ocpi.cdrs.max_backoff when it is left out.
+	DefaultCDRMaxBackoff = 5 * time.Minute
+	// DefaultCDRRequestTimeout is ocpi.cdrs.request_timeout when it is left out.
+	DefaultCDRRequestTimeout = 10 * time.Second
+	// DefaultStepSize is the step_size of a tariff price when it is left out:
+	// bill by the Wh and by the second.
+	DefaultStepSize = 1
 	// DefaultCurrency is ocpi.currency when it is left out.
 	DefaultCurrency = "EUR"
 )
@@ -319,6 +376,9 @@ func (c *Config) applyDefaults() {
 	if c.Server.OCPIBind == "" {
 		c.Server.OCPIBind = DefaultOCPIBind
 	}
+	if c.OCPI.AuthorizeTimeout.unset() {
+		c.OCPI.AuthorizeTimeout.setDefault(DefaultAuthorizeTimeout)
+	}
 	if c.OCPI.Push.Debounce.unset() {
 		c.OCPI.Push.Debounce.setDefault(DefaultPushDebounce)
 	}
@@ -327,5 +387,19 @@ func (c *Config) applyDefaults() {
 	}
 	if c.OCPI.Push.MaxRetries == 0 {
 		c.OCPI.Push.MaxRetries = DefaultPushMaxRetries
+	}
+	if c.OCPI.CDRs.MaxBackoff.unset() {
+		c.OCPI.CDRs.MaxBackoff.setDefault(DefaultCDRMaxBackoff)
+	}
+	if c.OCPI.CDRs.RequestTimeout.unset() {
+		c.OCPI.CDRs.RequestTimeout.setDefault(DefaultCDRRequestTimeout)
+	}
+	if t := c.OCPI.Tariff; t != nil {
+		if t.EnergyStepSize == 0 {
+			t.EnergyStepSize = DefaultStepSize
+		}
+		if t.TimeStepSize == 0 {
+			t.TimeStepSize = DefaultStepSize
+		}
 	}
 }

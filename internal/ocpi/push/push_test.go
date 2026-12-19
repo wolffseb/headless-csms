@@ -751,3 +751,46 @@ func TestNewNeedsItsParts(t *testing.T) {
 		t.Error("New accepted no options")
 	}
 }
+
+// credentials.asciidoc § DELETE Method: "Both parties must end any automated
+// communication." A PATCH that is on the wire when the partner unregisters is
+// cancelled, is not retried, and is no error.
+func TestUnregisterCancelsAnInFlightPatch(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.register()
+	cancelled := make(chan struct{})
+	r.emsp.setHold(func(ctx context.Context) {
+		select {
+		case <-ctx.Done():
+			close(cancelled)
+		case <-time.After(5 * time.Second):
+		}
+	})
+	r.core.Connected(r.cfg.Chargers[0].ID)
+	r.setStatus(0, core.StatusCharging)
+	r.pushRound(1)
+	r.emsp.waitPatches(1)
+
+	r.unregister()
+	select {
+	case <-cancelled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the PATCH on the wire was not cancelled by the unregistration")
+	}
+	eventually(t, "the push to be idle", func() bool { return r.pusher.Status().Pending == 0 })
+	if r.clk.Pending() != 0 {
+		t.Error("a retry is scheduled after the unregistration")
+	}
+	if n := len(r.emsp.got()); n != 1 {
+		t.Errorf("%d PATCHes, want the one that was on the wire", n)
+	}
+	for _, bad := range []string{"level=ERROR", "level=WARN"} {
+		if n := r.logs.count(bad); n != 0 {
+			t.Errorf("an unregistration logged %s:\n%s", bad, r.logs.String())
+		}
+	}
+	if st := r.pusher.Status(); st.LastError != "" {
+		t.Errorf("recorded as an error: %q", st.LastError)
+	}
+}

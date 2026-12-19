@@ -41,7 +41,16 @@ import "time"
 // registration. A version 4 file has none, which decodes as "", and a
 // registration without one accepts the configured ocpi.token_c as before: the
 // migration is the same as from 1.
-const Version = 5
+//
+// Version 6 added cdrs (the OCPI CDRs and their send state). A version 5 file
+// has none, which decodes as no CDRs: the migration is the same as from 1.
+// Sessions that completed before the upgrade have no CDR: a CDR is sealed
+// when a session completes.
+//
+// Version 7 added tokens (the OCPI Tokens module's cache of what the eMSP
+// pushed). An older file has none, which decodes as an empty cache: the
+// migration is the same as from 1.
+const Version = 7
 
 // State is the whole of state.json.
 type State struct {
@@ -67,6 +76,14 @@ type State struct {
 	// completed ones (see core.MaxCompletedSessions). Unlike Transactions
 	// this is a history, which the Sessions sender interface serves from.
 	Sessions []Session `json:"sessions"`
+	// CDRs are the OCPI CDRs sealed from completed sessions, with their send
+	// state: every one still being sent, and the newest settled ones (see
+	// core.MaxSettledCDRs). They are kept because a CDR can be resent, can be
+	// credited, and is served to a partner that pulls them.
+	CDRs []CDR `json:"cdrs"`
+	// Tokens are the OCPI tokens the partner pushed, oldest write first (see
+	// core.MaxTokens).
+	Tokens []Token `json:"tokens"`
 }
 
 // OCPIRegistration is what the counterparty told us during the credentials
@@ -129,6 +146,31 @@ type CdrToken struct {
 	ContractID  string `json:"contract_id"`
 }
 
+// Token is an OCPI Token the partner pushed, as the Tokens receiver stored
+// it. Optional fields without a value are left out.
+type Token struct {
+	CountryCode        string          `json:"country_code"`
+	PartyID            string          `json:"party_id"`
+	UID                string          `json:"uid"`
+	Type               string          `json:"type"`
+	ContractID         string          `json:"contract_id"`
+	VisualNumber       string          `json:"visual_number,omitempty"`
+	Issuer             string          `json:"issuer"`
+	GroupID            string          `json:"group_id,omitempty"`
+	Valid              bool            `json:"valid"`
+	Whitelist          string          `json:"whitelist"`
+	Language           string          `json:"language,omitempty"`
+	DefaultProfileType string          `json:"default_profile_type,omitempty"`
+	EnergyContract     *EnergyContract `json:"energy_contract,omitempty"`
+	LastUpdated        time.Time       `json:"last_updated"`
+}
+
+// EnergyContract is the OCPI EnergyContract of a Token.
+type EnergyContract struct {
+	SupplierName string `json:"supplier_name"`
+	ContractID   string `json:"contract_id,omitempty"`
+}
+
 // Session is an OCPI session, as core keeps it.
 type Session struct {
 	// ID is the OCPI Session.id.
@@ -173,6 +215,102 @@ type SessionPeriod struct {
 type SessionDimension struct {
 	Type   string  `json:"type"`
 	Volume float64 `json:"volume"`
+}
+
+// CDR is an OCPI CDR as core keeps it. Amounts are integers in ten-thousandths
+// of the currency (OCPI numbers have 4 decimals), energy is in Wh and
+// durations in hours in ten-thousandths, so that nothing in the file is a
+// float.
+type CDR struct {
+	ID                     string      `json:"id"`
+	SessionID              string      `json:"session_id"`
+	CountryCode            string      `json:"country_code"`
+	PartyID                string      `json:"party_id"`
+	StartedAt              time.Time   `json:"start_date_time"`
+	EndedAt                time.Time   `json:"end_date_time"`
+	Token                  CdrToken    `json:"cdr_token"`
+	AuthMethod             string      `json:"auth_method"`
+	AuthorizationReference string      `json:"authorization_reference,omitempty"`
+	Location               CDRLocation `json:"cdr_location"`
+	Currency               string      `json:"currency"`
+	Tariff                 CDRTariff   `json:"tariff"`
+	Periods                []CDRPeriod `json:"charging_periods"`
+
+	TotalCost      Price  `json:"total_cost"`
+	TotalEnergyWh  int    `json:"total_energy_wh"`
+	TotalEnergy    *Price `json:"total_energy_cost,omitempty"`
+	TotalTimeE4    int64  `json:"total_time_e4"`
+	TotalTime      *Price `json:"total_time_cost,omitempty"`
+	TotalFixedCost *Price `json:"total_fixed_cost,omitempty"`
+
+	Credit            bool      `json:"credit,omitempty"`
+	CreditReferenceID string    `json:"credit_reference_id,omitempty"`
+	LastUpdated       time.Time `json:"last_updated"`
+
+	Send CDRSend `json:"send"`
+}
+
+// CDRSend is the send state of a CDR: "pending", "accepted" or "rejected".
+type CDRSend struct {
+	State         string    `json:"state"`
+	Attempts      int       `json:"attempts"`
+	LastAttemptAt time.Time `json:"last_attempt_at,omitzero"`
+	LastError     string    `json:"last_error,omitempty"`
+	Unconfirmed   bool      `json:"unconfirmed,omitempty"`
+	AcceptedAt    time.Time `json:"accepted_at,omitzero"`
+	// Location is the URL of the CDR at the partner.
+	Location string `json:"location,omitempty"`
+}
+
+// CDRLocation is the CdrLocation of a CDR.
+type CDRLocation struct {
+	ID                 string `json:"id"`
+	Name               string `json:"name,omitempty"`
+	Address            string `json:"address"`
+	City               string `json:"city"`
+	PostalCode         string `json:"postal_code,omitempty"`
+	Country            string `json:"country"`
+	Latitude           string `json:"latitude"`
+	Longitude          string `json:"longitude"`
+	EVSEUID            string `json:"evse_uid"`
+	EVSEID             string `json:"evse_id"`
+	ConnectorID        string `json:"connector_id"`
+	ConnectorStandard  string `json:"connector_standard"`
+	ConnectorFormat    string `json:"connector_format"`
+	ConnectorPowerType string `json:"connector_power_type"`
+}
+
+// CDRTariff is the tariff a CDR was billed with: prices per unit excluding
+// VAT, in ten-thousandths of the currency; VAT in ten-thousandths of a percent.
+type CDRTariff struct {
+	ID             string    `json:"id"`
+	EnergyPrice    int64     `json:"energy_price"`
+	TimePrice      int64     `json:"time_price"`
+	FlatFee        int64     `json:"flat_fee"`
+	VAT            int64     `json:"vat"`
+	EnergyStepSize int       `json:"energy_step_size"`
+	TimeStepSize   int       `json:"time_step_size"`
+	LastUpdated    time.Time `json:"last_updated"`
+}
+
+// CDRPeriod is a charging period of a CDR.
+type CDRPeriod struct {
+	Start    time.Time `json:"start_date_time"`
+	EnergyWh int       `json:"energy_wh"`
+	TimeE4   int64     `json:"time_e4,omitempty"`
+}
+
+// Price is OCPI's Price, in ten-thousandths.
+type Price struct {
+	BeforeTaxes int64 `json:"before_taxes"`
+	Taxes       []Tax `json:"taxes,omitempty"`
+}
+
+// Tax is OCPI's TaxAmount, in ten-thousandths.
+type Tax struct {
+	Name       string `json:"name"`
+	Percentage int64  `json:"percentage"`
+	Amount     int64  `json:"amount"`
 }
 
 // Transaction is an active charging transaction.
@@ -220,7 +358,7 @@ type ChargingPeriod struct {
 func empty() State {
 	return State{
 		Version: Version, Reservations: []Reservation{}, Transactions: []Transaction{},
-		ChargingProfiles: []ChargingProfile{}, Sessions: []Session{},
+		ChargingProfiles: []ChargingProfile{}, Sessions: []Session{}, CDRs: []CDR{}, Tokens: []Token{},
 	}
 }
 
@@ -237,10 +375,22 @@ func (s State) clone() State {
 	for i, se := range s.Sessions {
 		out.Sessions[i] = se.clone()
 	}
+	out.CDRs = make([]CDR, len(s.CDRs))
+	for i, c := range s.CDRs {
+		out.CDRs[i] = c.clone()
+	}
 	for i, r := range s.Reservations {
 		if r.Token != nil {
 			t := *r.Token
 			out.Reservations[i].Token = &t
+		}
+	}
+	out.Tokens = make([]Token, len(s.Tokens))
+	for i, t := range s.Tokens {
+		out.Tokens[i] = t
+		if t.EnergyContract != nil {
+			e := *t.EnergyContract
+			out.Tokens[i].EnergyContract = &e
 		}
 	}
 	if s.OCPI != nil {
@@ -304,6 +454,27 @@ func (s *State) normalize() {
 			}
 		}
 	}
+	if s.CDRs == nil {
+		s.CDRs = []CDR{}
+	}
+	for i := range s.CDRs {
+		c := &s.CDRs[i]
+		c.StartedAt, c.EndedAt, c.LastUpdated = c.StartedAt.UTC(), c.EndedAt.UTC(), c.LastUpdated.UTC()
+		c.Tariff.LastUpdated = c.Tariff.LastUpdated.UTC()
+		c.Send.LastAttemptAt, c.Send.AcceptedAt = c.Send.LastAttemptAt.UTC(), c.Send.AcceptedAt.UTC()
+		if c.Periods == nil {
+			c.Periods = []CDRPeriod{}
+		}
+		for j := range c.Periods {
+			c.Periods[j].Start = c.Periods[j].Start.UTC()
+		}
+	}
+	if s.Tokens == nil {
+		s.Tokens = []Token{}
+	}
+	for i := range s.Tokens {
+		s.Tokens[i].LastUpdated = s.Tokens[i].LastUpdated.UTC()
+	}
 	if s.OCPI != nil {
 		s.OCPI.RegisteredAt = s.OCPI.RegisteredAt.UTC()
 	}
@@ -344,6 +515,21 @@ func (se Session) clone() Session {
 	out.Periods = make([]SessionPeriod, len(se.Periods))
 	for i, p := range se.Periods {
 		out.Periods[i] = SessionPeriod{Start: p.Start, Dimensions: append([]SessionDimension{}, p.Dimensions...)}
+	}
+	return out
+}
+
+// clone deep-copies a CDR: its periods and prices.
+func (c CDR) clone() CDR {
+	out := c
+	out.Periods = append([]CDRPeriod(nil), c.Periods...)
+	out.TotalCost.Taxes = append([]Tax(nil), c.TotalCost.Taxes...)
+	for _, p := range []**Price{&out.TotalEnergy, &out.TotalTime, &out.TotalFixedCost} {
+		if *p != nil {
+			cp := **p
+			cp.Taxes = append([]Tax(nil), cp.Taxes...)
+			*p = &cp
+		}
 	}
 	return out
 }

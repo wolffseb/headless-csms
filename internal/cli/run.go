@@ -17,11 +17,13 @@ import (
 	"github.com/wolffseb/cli-cpms/internal/control/socket"
 	"github.com/wolffseb/cli-cpms/internal/core"
 	"github.com/wolffseb/cli-cpms/internal/ocpi"
+	ocpicdrs "github.com/wolffseb/cli-cpms/internal/ocpi/cdrs"
 	ocpicommands "github.com/wolffseb/cli-cpms/internal/ocpi/commands"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/credentials"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/locations"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/push"
 	ocpisessions "github.com/wolffseb/cli-cpms/internal/ocpi/sessions"
+	ocpitokens "github.com/wolffseb/cli-cpms/internal/ocpi/tokens"
 	"github.com/wolffseb/cli-cpms/internal/ocpp"
 	"github.com/wolffseb/cli-cpms/internal/ocpp/csms"
 	"github.com/wolffseb/cli-cpms/internal/ocpp/ocppj"
@@ -187,7 +189,28 @@ func run(cmd *cobra.Command, cfg *config.Config, statePath, socketPath string, l
 		_ = server.Shutdown(shutdownCtx)
 		return err
 	}
-	ocpiServer, err := startOCPI(ocpiDeps{Config: cfg, Core: svc, Log: logger, Credentials: registrar, Commands: cmdReceiver})
+	tokensReceiver, err := ocpitokens.New(ocpitokens.Options{Config: cfg, Core: svc, Partner: registrar, Log: logger})
+	if err != nil {
+		commands.Close()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+		defer cancel()
+		_ = server.Shutdown(shutdownCtx)
+		return err
+	}
+	// Real-time authorization: a card nobody here vouches for is asked about at
+	// the partner's Tokens interface, while the station waits.
+	authorizer, err := ocpitokens.NewAuthorizer(ocpitokens.AuthorizerOptions{Registration: registrar, Log: logger})
+	if err != nil {
+		commands.Close()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+		defer cancel()
+		_ = server.Shutdown(shutdownCtx)
+		return err
+	}
+	svc.SetRealTimeAuthorizer(authorizer.Authorize)
+	ocpiServer, err := startOCPI(ocpiDeps{
+		Config: cfg, Core: svc, Log: logger, Credentials: registrar, Commands: cmdReceiver, Tokens: tokensReceiver,
+	})
 	if err != nil {
 		commands.Close()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
@@ -237,7 +260,23 @@ func run(cmd *cobra.Command, cfg *config.Config, statePath, socketPath string, l
 		return err
 	}
 	sessionSender.Start(ctx)
+	// The CDR sender delivers the CDRs core seals when sessions complete, and
+	// picks up the ones a previous run left pending.
+	cdrSender, err := ocpicdrs.New(ocpicdrs.Options{Config: cfg, Core: svc, Registration: registrar, Log: logger})
+	if err != nil {
+		cancelRun()
+		commands.Close()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+		defer cancel()
+		_ = pusher.Wait(shutdownCtx)
+		_ = sessionSender.Wait(shutdownCtx)
+		_ = ocpiServer.Shutdown(shutdownCtx)
+		_ = server.Shutdown(shutdownCtx)
+		return err
+	}
+	cdrSender.Start(ctx)
 	ctl.AttachPush(pusher)
+	ctl.AttachCDRs(cdrSender)
 	ctl.Serve(ctx)
 
 	var startup []string
@@ -307,6 +346,9 @@ func run(cmd *cobra.Command, cfg *config.Config, statePath, socketPath string, l
 	if err := sessionSender.Wait(ocpiCtx); err != nil {
 		logger.Warn("the OCPI sessions push did not stop within the grace", "error", err)
 	}
+	if err := cdrSender.Wait(ocpiCtx); err != nil {
+		logger.Warn("the OCPI CDR sender did not stop within the grace", "error", err)
+	}
 	// Stop taking commands before the station connection goes away, so no
 	// command is half-sent into a closing socket.
 	if err := ocpiServer.Shutdown(ocpiCtx); err != nil {
@@ -346,6 +388,8 @@ type ocpiDeps struct {
 	Credentials *credentials.Registrar
 	// Commands is the Commands module, which acts through control.
 	Commands *ocpicommands.Receiver
+	// Tokens is the Tokens receiver, which the partner pushes its tokens to.
+	Tokens *ocpitokens.Receiver
 }
 
 // startOCPI serves OCPI on server.ocpi_bind under the path of
@@ -374,6 +418,10 @@ func startOCPI(d ocpiDeps) (*ocpi.Server, error) {
 		return nil, err
 	}
 	if err := s.Register(sender.Module()); err != nil {
+		return nil, err
+	}
+	// Tokens: the partner pushes the cards it wants us to know.
+	if err := d.Tokens.Mount(s); err != nil {
 		return nil, err
 	}
 	// Commands too needs module access. It is mounted last so that nothing

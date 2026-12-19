@@ -96,6 +96,9 @@ type Partner interface {
 	// ClientFor calls the partner with the TOKEN_B of the registration, or
 	// reports false if that is no longer the current one.
 	ClientFor(registration time.Time) (*client.Client, bool)
+	// Begin scopes a call to the registration, see credentials.Registrar.Begin:
+	// its context ends with the registration.
+	Begin(ctx context.Context, registration time.Time) (context.Context, context.CancelFunc, bool)
 	// AllowsResponseURL reports whether the registration is still current and
 	// the URL is on a host the partner gave in it. A command naming any other
 	// URL is refused: TOKEN_C is the same for every registration, so a former
@@ -493,8 +496,20 @@ func (r *Receiver) deliver(ctx context.Context, what, responseURL string, regist
 				"command", what, "result", string(res.Result))
 			return
 		}
-		_, err := partner.Post(ctx, responseURL, res)
+		bctx, done, ok := r.opts.Partner.Begin(ctx, registration)
+		if !ok {
+			r.log.Warn("dropping a command result: the partner registration it was for has changed",
+				"command", what, "result", string(res.Result))
+			return
+		}
+		_, err := partner.Post(bctx, responseURL, res)
+		ended := bctx.Err() != nil && ctx.Err() == nil
+		done()
 		switch {
+		case ended:
+			r.log.Warn("dropping a command result: the partner unregistered while it was sent",
+				"command", what, "result", string(res.Result))
+			return
 		case err == nil:
 			r.log.Debug("posted a command result", "command", what, "result", string(res.Result))
 			return
