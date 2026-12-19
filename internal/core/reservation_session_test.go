@@ -201,6 +201,10 @@ func TestReservationThatEndsUnusedCompletesItsSession(t *testing.T) {
 			if cdrs := r.svc.CDRs(); len(cdrs) != 0 {
 				t.Errorf("an unused reservation made CDRs %+v", cdrs)
 			}
+			// Nor can one be built for it by hand: the session has no charging.
+			if c, ok := r.svc.BuildCDR(se, "X", r.clk.Now()); ok {
+				t.Errorf("BuildCDR made a CDR of an unused reservation: %+v", c)
+			}
 		})
 	}
 }

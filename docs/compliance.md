@@ -104,3 +104,6 @@ Where the specification leaves room, the mock takes the stricter reading:
   provokes (`CallSpec.AllowHTTP`); the mock also rejects a 400 for valid JSON even where it allowed 400.
   A 405 for a method a Functional Module does not have, a 404 for a path that is no endpoint and a
   413 for a body over the size cap are readings (the specification does not say), and cpms takes them.
+- A Session with status `RESERVATION` ("charging has not yet started") has no energy and no
+  charging periods, and a session that has left it does not come back. The Reservation section says
+  `RESERVED`, which is not a `SessionStatus`; the enum's `RESERVATION` is the one taken.
