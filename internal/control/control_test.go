@@ -613,6 +613,9 @@ func TestStart(t *testing.T) {
 	if err := r.ctl.Start(context.Background(), "EVSE-2", ""); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
+	r.core.SetRealTimeAuthorizer(func(context.Context, core.RealTimeRequest) (core.RealTimeAnswer, error) {
+		return core.RealTimeAnswer{Allowed: true, Status: "ALLOWED"}, nil
+	})
 	if err := r.ctl.Start(context.Background(), "EVSE-1", "CARD-2"); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -975,4 +978,193 @@ func TestChangeConfigurationDoesNotLogTheValue(t *testing.T) {
 	if strings.Contains(logged.String(), value) {
 		t.Errorf("log = %q, has the value", logged.String())
 	}
+}
+
+// authorizer is a core.RealTimeAuthorizer that records what it was asked.
+type authorizer struct {
+	mu     sync.Mutex
+	asked  []core.RealTimeRequest
+	answer core.RealTimeAnswer
+	err    error
+}
+
+func (a *authorizer) ask(_ context.Context, req core.RealTimeRequest) (core.RealTimeAnswer, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.asked = append(a.asked, req)
+	return a.answer, a.err
+}
+
+func (a *authorizer) count() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.asked)
+}
+
+// TestStartRefusesATagCpmsWouldRefuse is the first bullet of #92: `cpms start
+// --tag <unknown>` was sent and reported accepted, and the station only
+// refused later, at StartTransaction. Start asks core.AuthorizeTag, which is
+// what the station's own request will be answered with, so a card the partner
+// allows is not refused.
+func TestStartRefusesATagCpmsWouldRefuse(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("an unknown tag with nobody to ask", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		err := r.ctl.Start(ctx, "EVSE-1", "NOBODY")
+		if !errors.Is(err, control.ErrTagNotAccepted) {
+			t.Fatalf("err = %v, want ErrTagNotAccepted", err)
+		}
+		if n := r.station.callCount(); n != 0 {
+			t.Errorf("station saw %d calls, want none", n)
+		}
+		if got := r.store.Get().NextRemoteStartID; got > 1 {
+			t.Errorf("next_remote_start_id = %d: an id was spent on a start that was not sent", got)
+		}
+	})
+
+	t.Run("the partner is asked, and allows it", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		a := &authorizer{answer: core.RealTimeAnswer{Allowed: true, Status: "ALLOWED", Reference: "ref-1"}}
+		r.core.SetRealTimeAuthorizer(a.ask)
+
+		if err := r.ctl.Start(ctx, "EVSE-2", "PARTNER-CARD"); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		if len(a.asked) != 1 || a.asked[0].IDTag != "PARTNER-CARD" || len(a.asked[0].EVSEUIDs) != 1 || a.asked[0].EVSEUIDs[0] != "EVSE-2" {
+			t.Errorf("the partner was asked %+v, want one request for PARTNER-CARD on EVSE-2", a.asked)
+		}
+		if len(r.station.starts) != 1 || r.station.starts[0].IDTag != "PARTNER-CARD" {
+			t.Errorf("RemoteStart calls = %+v, want one for PARTNER-CARD", r.station.starts)
+		}
+		// The station's own request that follows is not asked about again.
+		if ok, _ := r.core.AuthorizeTag(ctx, testCP, 2, "PARTNER-CARD"); !ok || a.count() != 1 {
+			t.Errorf("the station's Authorize: ok = %v after %d partner calls, want accepted from the grant", ok, a.count())
+		}
+	})
+
+	t.Run("the partner says no, or cannot be asked", func(t *testing.T) {
+		t.Parallel()
+		for name, a := range map[string]*authorizer{
+			"not allowed": {answer: core.RealTimeAnswer{Status: "NOT_ALLOWED"}},
+			"unreachable": {err: core.ErrRealTimeOffline},
+			"no partner":  {err: core.ErrRealTimeUnavailable},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				r := newRig(t)
+				r.core.SetRealTimeAuthorizer(a.ask)
+				if err := r.ctl.Start(ctx, "EVSE-1", "PARTNER-CARD"); !errors.Is(err, control.ErrTagNotAccepted) {
+					t.Fatalf("err = %v, want ErrTagNotAccepted", err)
+				}
+				if n := r.station.callCount(); n != 0 {
+					t.Errorf("station saw %d calls, want none", n)
+				}
+			})
+		}
+	})
+
+	t.Run("a configured tag and the default tag ask nobody", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		a := &authorizer{}
+		r.core.SetRealTimeAuthorizer(a.ask)
+		if err := r.ctl.Start(ctx, "EVSE-1", ""); err != nil {
+			t.Fatalf("Start with the default tag: %v", err)
+		}
+		if err := r.ctl.Start(ctx, "EVSE-1", strings.ToLower(testTag)); err != nil {
+			t.Fatalf("Start with the default tag in lower case: %v", err)
+		}
+		if a.count() != 0 {
+			t.Errorf("the partner was asked %d times about a configured tag", a.count())
+		}
+	})
+
+	t.Run("a reserved tag", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		if _, err := r.ctl.Reserve(ctx, control.ReserveParams{EVSEUID: "EVSE-1", IDTag: "RESERVED-1", Source: "cli"}); err != nil {
+			t.Fatalf("Reserve: %v", err)
+		}
+		if err := r.ctl.Start(ctx, "EVSE-1", "RESERVED-1"); err != nil {
+			t.Fatalf("Start with the reserved tag: %v", err)
+		}
+	})
+}
+
+// TestStartForPartnerDoesNotCheckTheTag: mod_commands.asciidoc, StartSession
+// object: "the CPO SHALL NOT check the validity of the Token provided before
+// sending the request to the Charge Point". The eMSP authorized it.
+func TestStartForPartnerDoesNotCheckTheTag(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	a := &authorizer{answer: core.RealTimeAnswer{Status: "NOT_ALLOWED"}}
+	r.core.SetRealTimeAuthorizer(a.ask)
+
+	if err := r.ctl.StartForPartner(context.Background(), "EVSE-1", "EMSP-TOKEN"); err != nil {
+		t.Fatalf("StartForPartner: %v", err)
+	}
+	if len(r.station.starts) != 1 || r.station.starts[0].IDTag != "EMSP-TOKEN" {
+		t.Errorf("RemoteStart calls = %+v, want one for EMSP-TOKEN", r.station.starts)
+	}
+	if a.count() != 0 {
+		t.Errorf("the partner was asked %d times about a token it sent itself", a.count())
+	}
+}
+
+// TestStartRefusesABusyEVSE is the second bullet of #92: a start on an EVSE
+// with a session was sent. Nothing is sent now, for the operator and the
+// partner alike.
+func TestStartRefusesABusyEVSE(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	calls := map[string]func(*control.Service) error{
+		"Start":           func(c *control.Service) error { return c.Start(ctx, "EVSE-1", "") },
+		"StartForPartner": func(c *control.Service) error { return c.StartForPartner(ctx, "EVSE-1", "EMSP-TOKEN") },
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			r.core.Connected(testCP)
+			r.core.SetConnectorStatus(testCP, 1, core.StatusCharging, "")
+			r.core.StartTransaction(testCP, core.TransactionStart{ID: "41", ConnectorID: 1, IDTag: testTag})
+
+			err := call(r.ctl)
+			if !errors.Is(err, control.ErrEVSEBusy) || !strings.Contains(err.Error(), "41") {
+				t.Fatalf("err = %v, want ErrEVSEBusy naming transaction 41", err)
+			}
+			if n := r.station.callCount(); n != 0 {
+				t.Errorf("station saw %d calls, want none", n)
+			}
+
+			// The other EVSE is free.
+			if name == "Start" {
+				if err := r.ctl.Start(ctx, "EVSE-2", ""); err != nil {
+					t.Errorf("Start on the free EVSE: %v", err)
+				}
+			}
+		})
+	}
+
+	// A session core still holds while the station reports the connector
+	// AVAILABLE is stale (the station restarted as new): the start is sent, and
+	// the new transaction ends the old one (#73).
+	t.Run("a stale session", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.core.Connected(testCP)
+		r.core.StartTransaction(testCP, core.TransactionStart{ID: "41", ConnectorID: 1, IDTag: testTag})
+		r.core.SetConnectorStatus(testCP, 1, core.StatusAvailable, "")
+
+		if err := r.ctl.Start(ctx, "EVSE-1", ""); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		if len(r.station.starts) != 1 {
+			t.Errorf("RemoteStart calls = %d, want 1", len(r.station.starts))
+		}
+	})
 }

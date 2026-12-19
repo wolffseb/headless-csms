@@ -645,6 +645,46 @@ func TestStartSession(t *testing.T) {
 	}
 }
 
+// START_SESSION on an EVSE with a session is answered ACCEPTED and then
+// EVSE_OCCUPIED, and nothing reaches the station (#92).
+//
+// mod_commands.asciidoc, CommandResultType: "EVSE_OCCUPIED: EVSE is currently
+// occupied, another session is ongoing. Cannot start a new session". The
+// CommandResponseType REJECTED is "rejected by the CPO"; whether the EVSE is
+// busy is what the station-side result is for, as for an EVSE that holds a
+// reservation, so the command is accepted and the result says why not.
+func TestStartSessionOnABusyEVSE(t *testing.T) {
+	t.Parallel()
+	s := newStage(t)
+	s.core.StartTransaction(cpA, core.TransactionStart{ID: "41", ConnectorID: 1, IDTag: "04A1B2C3D4"})
+	s.setStatus("EVSE-A1", core.StatusCharging)
+
+	body := s.startBody("s1", map[string]any{"authorization_reference": "ref-busy"})
+	got := s.post("START_SESSION", body)
+	if got.http != 200 || got.result != "ACCEPTED" {
+		t.Fatalf("answer = %+v, want the command accepted", got)
+	}
+	res, msg := s.result("s1")
+	if res != "EVSE_OCCUPIED" || !strings.Contains(msg, "41") {
+		t.Errorf("result = %s %q, want EVSE_OCCUPIED naming the running session", res, msg)
+	}
+	if n := s.station(cpA).count("start"); n != 0 {
+		t.Errorf("the station was sent %d RemoteStarts, want none", n)
+	}
+
+	// The refused command's reference does not end up on the session the same
+	// token starts there later.
+	s.core.StopTransaction(cpA, "41", 0, "Local", t0)
+	s.core.StartTransaction(cpA, core.TransactionStart{ID: "42", ConnectorID: 1, IDTag: tag})
+	se, ok := s.core.Session("42")
+	if !ok {
+		t.Fatal("no session 42")
+	}
+	if se.AuthorizationReference == "ref-busy" {
+		t.Errorf("session 42 carries the authorization_reference of the refused command")
+	}
+}
+
 func TestStartSessionWithoutAnEVSEPicksTheFirstAvailable(t *testing.T) {
 	t.Parallel()
 	s := newStage(t)

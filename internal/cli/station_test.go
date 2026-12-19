@@ -413,6 +413,29 @@ func TestLocalRefusalsExit9(t *testing.T) {
 	s.waitStatus("the reservation to be gone", func(st socket.Status) bool { return st.EVSEs[0].Reservation == nil })
 }
 
+// #92: a start cpms knows the station would not take is refused with exit 9,
+// before anything is sent: a tag nobody vouches for, and an EVSE that already
+// has a session. #92 uses ports 19740-19749.
+func TestStartRefusalsExit9(t *testing.T) {
+	t.Parallel()
+	s := newStation(t, 19740)
+	s.connect()
+
+	// No partner is registered, so there is nobody to allow this tag either.
+	_, stderr, code := s.cpms("start", "--tag", "NOBODY")
+	expectExit(t, "start with an unknown tag", code, cli.ExitRefused, stderr, "NOBODY", "not accepted", "nothing was sent")
+	if st := s.status(); st.EVSEs[0].Transaction != nil || st.EVSEs[0].Status != "AVAILABLE" {
+		t.Errorf("status = %+v, want the EVSE untouched", st.EVSEs[0])
+	}
+
+	s.mustCPMS("start")
+	s.waitStatus("the session", func(st socket.Status) bool {
+		return st.EVSEs[0].Status == "CHARGING" && st.EVSEs[0].Transaction != nil
+	})
+	_, stderr, code = s.cpms("start")
+	expectExit(t, "start on a busy EVSE", code, cli.ExitRefused, stderr, "already running", "stop it first")
+}
+
 // An EVSE typo is caught from config alone: no running cpms is needed to be
 // told, and nothing is sent.
 func TestUnknownEVSEMakesNoConnection(t *testing.T) {
