@@ -8,6 +8,7 @@ import (
 	"github.com/wolffseb/cli-cpms/internal/core"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/cdrs"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/credentials"
+	"github.com/wolffseb/cli-cpms/internal/ocpi/fault"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/push"
 	"github.com/wolffseb/cli-cpms/internal/ocpp"
 	"github.com/wolffseb/cli-cpms/internal/state"
@@ -135,6 +136,18 @@ func BuildCDRStatus(st cdrs.Status) *CDRStatus {
 		LastError:   st.LastError,
 		LastErrorAt: utcOrNil(st.LastErrorAt),
 	}
+}
+
+// BuildFaults renders what the fault switch has armed; nil when nothing is.
+func BuildFaults(armed []fault.Armed) []FaultArmed {
+	if len(armed) == 0 {
+		return nil
+	}
+	out := make([]FaultArmed, len(armed))
+	for i, a := range armed {
+		out[i] = FaultArmed{Module: string(a.Module), Mode: string(a.Mode), Remaining: a.Remaining, Sent: a.Sent}
+	}
+	return out
 }
 
 // BuildCDRSummary renders a CDR for `cpms cdr list`.

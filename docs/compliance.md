@@ -80,6 +80,10 @@ The mock's API, in short (see the package documentation for all of it):
 | Waiting | `WaitFor`, `WaitForSession`, `WaitForCDR`, `WaitForLocationUpdate` |
 | Violations | `Violations()`, `Consume(match)` for the ones a scenario provokes on purpose, `RequireNoViolations(t)` |
 
+The fault-switch scenarios (`fault_test.go`) arm cpms with `cpms fault arm`, take the violations they
+provoked with `Consume` (`Kind` `Broken` or `Duplicate`, per module) and leave everything else to
+fail the scenario: see [Send a broken or duplicate message](guides/ocpi-fault-switch.md).
+
 Never loosen a check to get a scenario green: a violation is a finding about cpms (or, after
 reading the specification, about the mock). Fix the part that is wrong.
 

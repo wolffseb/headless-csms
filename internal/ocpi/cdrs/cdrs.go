@@ -87,6 +87,7 @@ import (
 	"github.com/wolffseb/cli-cpms/internal/ocpi"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/client"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/credentials"
+	"github.com/wolffseb/cli-cpms/internal/ocpi/fault"
 	"github.com/wolffseb/cli-cpms/internal/state"
 )
 
@@ -465,7 +466,7 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 	if timeout <= 0 {
 		timeout = client.DefaultTimeout
 	}
-	rctx, cancel := context.WithTimeout(ocpi.WithRouting(bctx, routing(cfg, reg)), timeout)
+	rctx, cancel := context.WithTimeout(fault.WithModule(ocpi.WithRouting(bctx, routing(cfg, reg)), fault.CDRs), timeout)
 	defer cancel()
 	resp, err := s.opts.Registration.Client().Post(rctx, endpoint, wire(c))
 	if ctx.Err() != nil {
