@@ -265,6 +265,11 @@ func (r *Receiver) startSession(b *body) (*plan, *refusal) {
 // one cpms reports in its Sessions. For an OCPP 1.6 session that is its
 // transaction id, the one `cpms status` shows.
 func (r *Receiver) stopSession(b *body) (*plan, *refusal) {
+	if se, ok := r.opts.Core.Session(b.SessionID); ok && se.Status == core.SessionReservation {
+		// Nothing is charging: there is nothing to stop. The reservation is
+		// ended with CANCEL_RESERVATION.
+		return nil, reject("session %q is a reservation, not a charging session; use CANCEL_RESERVATION", b.SessionID)
+	}
 	if se, ok := r.opts.Core.Session(b.SessionID); ok && se.Active() {
 		e, ok := r.opts.Config.EVSEByUID(se.EVSEUID)
 		if !ok {

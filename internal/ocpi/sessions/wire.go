@@ -1,6 +1,8 @@
 package sessions
 
 import (
+	"time"
+
 	"github.com/wolffseb/cli-cpms/internal/config"
 	"github.com/wolffseb/cli-cpms/internal/core"
 	"github.com/wolffseb/cli-cpms/internal/ocpi"
@@ -34,7 +36,12 @@ type session struct {
 
 // patch is a Session update: only what changes, and always last_updated.
 type patch struct {
-	KWh float64 `json:"kwh"`
+	// StartDateTime is sent only when it changed: it does when a reservation
+	// becomes a charging session ("When a Session goes from PENDING to
+	// ACTIVE, this field SHALL be updated to the moment the Session went to
+	// ACTIVE": the same for RESERVATION, whose start is the reservation's).
+	StartDateTime string  `json:"start_date_time,omitempty"`
+	KWh           float64 `json:"kwh"`
 	// ChargingPeriods are the periods to add; omitted when there are none,
 	// which leaves the partner's list as it is.
 	ChargingPeriods []period `json:"charging_periods,omitempty"`
@@ -98,11 +105,14 @@ func putOf(cfg *config.Config, se core.Session) session {
 }
 
 // patchOf is what changed since the partner was sent the first sentPeriods
-// periods of the session.
-func patchOf(se core.Session, sentPeriods int) patch {
+// periods of the session, and its start as sentStart.
+func patchOf(se core.Session, sentPeriods int, sentStart time.Time) patch {
 	out := patch{
 		KWh: se.KWh(), Status: string(se.Status),
 		LastUpdated: ocpi.FormatDateTimeMillis(se.LastUpdated),
+	}
+	if !se.StartedAt.Equal(sentStart) {
+		out.StartDateTime = ocpi.FormatDateTimeMillis(se.StartedAt)
 	}
 	if sentPeriods < len(se.Periods) {
 		out.ChargingPeriods = periodsOf(se.Periods[sentPeriods:])

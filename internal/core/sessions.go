@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -41,15 +42,40 @@ const MaxSessionPeriods = 2000
 // SessionStatus is OCPI's SessionStatus.
 type SessionStatus string
 
-// The session statuses cpms uses. OCPI's PENDING, RESERVATION and INVALID are
-// never set: a Session object exists from the OCPP StartTransaction, when
-// the charge point has accepted the tag and the session is ACTIVE; cpms
-// keeps no object for a reservation (see docs/guides/ocpi-sessions.md), and
-// has no way to declare a session invalid.
+// The session statuses cpms uses. OCPI's PENDING and INVALID are never set:
+// a charging session's object exists from the OCPP StartTransaction, when the
+// charge point has accepted the tag and the session is ACTIVE; cpms has no
+// way to declare a session invalid. A reservation made over OCPI is a Session
+// of its own from the moment the station accepts it, RESERVATION: it becomes
+// ACTIVE when the reservation is redeemed, and COMPLETED when it is not (see
+// docs/guides/ocpi-sessions.md).
 const (
-	SessionActive    SessionStatus = "ACTIVE"
-	SessionCompleted SessionStatus = "COMPLETED"
+	SessionActive      SessionStatus = "ACTIVE"
+	SessionCompleted   SessionStatus = "COMPLETED"
+	SessionReservation SessionStatus = "RESERVATION"
 )
+
+// reservationSessionPrefix starts the id of the Session of a reservation. The
+// id is the prefix and cpms's own reservation id, which is never reused, so
+// the id is unique, and the Session of a reservation can be found from the
+// reservation (and the other way round) without keeping a link in state.json.
+// The Session keeps this id when the reservation is redeemed: it is the same
+// object (mod_sessions.asciidoc, Reservation: "the Session object `status` to:
+// `ACTIVE`"), whatever the OCPP transaction id turns out to be.
+const reservationSessionPrefix = "RES-"
+
+func reservationSessionID(reservationID int) string {
+	return reservationSessionPrefix + strconv.Itoa(reservationID)
+}
+
+// reservationOfSession is the id of the reservation whose Session id is id.
+func reservationOfSession(id string) (int, bool) {
+	n, err := strconv.Atoi(strings.TrimPrefix(id, reservationSessionPrefix))
+	if err != nil || !strings.HasPrefix(id, reservationSessionPrefix) {
+		return 0, false
+	}
+	return n, true
+}
 
 // AuthMethod is OCPI's AuthMethod (mod_cdrs.asciidoc, "AuthMethod enum").
 type AuthMethod string
@@ -132,9 +158,12 @@ type Session struct {
 	// ID is the OCPI Session.id, CiString(36): the OCPP transaction id, which
 	// cpms hands out and never reuses, unless another session already has it
 	// (a transaction id a station chose), when it is prefixed with the charge
-	// point id.
+	// point id. A session that began as a reservation keeps the id it was
+	// given then ("RES-" and the reservation id).
 	ID            string
 	ChargePointID string
+	// TransactionID is empty while the session is only a reservation, and for
+	// a reservation that never became a charging session.
 	TransactionID string
 	EVSEUID       string
 	// ConnectorID is the OCPP connector.
@@ -182,8 +211,16 @@ func (s Session) KWh() float64 { return whToKWh(s.EnergyWh) }
 
 func whToKWh(wh int) float64 { return float64(wh) / 1000 }
 
-// Active reports whether the session is still running.
+// Active reports whether the session is charging, or can: it has a
+// transaction and is not over. A reserved session is not active yet.
 func (s Session) Active() bool { return s.Status == SessionActive }
+
+// Open reports whether the session is not over: active, or reserved and
+// waiting for the driver.
+func (s Session) Open() bool { return s.Status == SessionActive || s.Status == SessionReservation }
+
+// Completed reports whether the session is over.
+func (s Session) Completed() bool { return s.Status == SessionCompleted }
 
 // Shareable reports whether the session can be sent to a partner as a valid
 // OCPI Session: it has a complete token and a Location and connector. A
@@ -361,20 +398,43 @@ func (s *Service) currency() string {
 // With no token from any of them the session has none (see Session.Token),
 // and its method is AuthWhitelist: cpms let the tag in on its own list.
 func (s *Service) startSessionLocked(cp *chargePointState, tx *Transaction, res *Reservation) (Session, []Event) {
-	se := &Session{
-		ChargePointID: cp.id, TransactionID: tx.ID, EVSEUID: tx.EVSEUID, ConnectorID: tx.ConnectorID,
-		Currency:     s.currency(),
-		StartedAt:    tx.StartedAt,
-		MeterStartWh: tx.MeterStart,
-		Status:       SessionActive,
-		AuthMethod:   AuthWhitelist,
-		boundaryAt:   tx.StartedAt,
-		seq:          s.sessionSeq + 1,
+	// The Session of the reservation this transaction redeems goes on as the
+	// same object: "When a reservation results in a charging session for the
+	// same Token, the Session object status [is set] to: ACTIVE"
+	// (mod_sessions.asciidoc, Reservation). It keeps its id, and its start
+	// moves to when it became ACTIVE ("The timestamp when the session became
+	// ACTIVE in the Charge Point", start_date_time).
+	var se *Session
+	if res != nil {
+		if rs, ok := s.sessions[reservationSessionID(res.ID)]; ok && rs.Status == SessionReservation {
+			se = rs
+			se.TransactionID, se.EVSEUID, se.ConnectorID = tx.ID, tx.EVSEUID, tx.ConnectorID
+			se.StartedAt, se.MeterStartWh, se.boundaryAt = tx.StartedAt, tx.MeterStart, tx.StartedAt
+			se.Status = SessionActive
+			se.AuthMethod = AuthWhitelist
+			if se.Token == nil && res.Token != nil {
+				t := *res.Token
+				se.Token = &t
+			}
+		}
 	}
-	s.sessionSeq++
-	if s.cfg != nil {
-		if e, ok := s.cfg.EVSEByUID(tx.EVSEUID); ok && len(e.Connectors) > 0 {
-			se.LocationID, se.OCPIConnectorID = s.cfg.Location.ID, e.Connectors[0].ID
+	reserved := se != nil
+	if !reserved {
+		se = &Session{
+			ChargePointID: cp.id, TransactionID: tx.ID, EVSEUID: tx.EVSEUID, ConnectorID: tx.ConnectorID,
+			Currency:     s.currency(),
+			StartedAt:    tx.StartedAt,
+			MeterStartWh: tx.MeterStart,
+			Status:       SessionActive,
+			AuthMethod:   AuthWhitelist,
+			boundaryAt:   tx.StartedAt,
+			seq:          s.sessionSeq + 1,
+		}
+		s.sessionSeq++
+		if s.cfg != nil {
+			if e, ok := s.cfg.EVSEByUID(tx.EVSEUID); ok && len(e.Connectors) > 0 {
+				se.LocationID, se.OCPIConnectorID = s.cfg.Location.ID, e.Connectors[0].ID
+			}
 		}
 	}
 
@@ -410,18 +470,113 @@ func (s *Service) startSessionLocked(cp *chargePointState, tx *Transaction, res 
 	}
 
 	// A transaction id that had a session (a station reusing an id) keeps
-	// that session's id and moves its last_updated on.
+	// that session's id and moves its last_updated on; so does the session of
+	// the reservation this transaction redeems.
 	prev := time.Time{}
-	if id, ok := s.sessionByTx[sessionKey(cp.id, tx.ID)]; ok {
+	switch id, ok := s.sessionByTx[sessionKey(cp.id, tx.ID)]; {
+	case reserved:
+		prev = se.LastUpdated
+	case ok:
 		se.ID = id
 		prev = s.sessions[id].LastUpdated
-	} else {
+	default:
 		se.ID = s.sessionIDLocked(cp.id, tx.ID)
 	}
 	se.LastUpdated = s.nextUpdatedLocked(prev)
 	s.sessions[se.ID] = se
 	s.sessionByTx[sessionKey(cp.id, tx.ID)] = se.ID
 	return se.clone(), []Event{s.sessionEvent(se)}
+}
+
+// openReservationSessionLocked makes the Session of a reservation the station
+// has accepted: "A successful reservation will result in a new `Session`
+// object being created by the CPO" (mod_commands.asciidoc, ReserveNow object),
+// and "When a EV driver makes a Reservation for a Charge Point/EVSE, the
+// Sender SHALL create a new Session object" (mod_sessions.asciidoc,
+// Reservation), with the status RESERVATION: the specification's text says
+// "RESERVED", which is no value of the SessionStatus enum.
+//
+// Only a reservation that carries an eMSP token has one, because that is what
+// OCPI's cdr_token needs and cannot be made up: a reservation made at the
+// terminal or with `cpms reserve` has none, as a session of such a tag has
+// none. The same reservation accepted again (the eMSP replaced it with the same
+// reservation_id) is the same Session, updated if its token or reference
+// changed. It returns the events to publish.
+//
+// The Session has no transaction yet, kwh 0 and no charging periods: "charging
+// has not yet started" (SessionStatus enum, RESERVATION). Its start_date_time is
+// when it was created, as for a PENDING session ("SHALL be set to the time the
+// Session was created at the Charge Point").
+func (s *Service) openReservationSessionLocked(r *reservation) []Event {
+	if r.Token == nil || !r.Token.Valid() || s.cfg == nil {
+		return nil
+	}
+	e, ok := s.cfg.EVSEByUID(r.EVSEUID)
+	if !ok || len(e.Connectors) == 0 {
+		return nil
+	}
+	token := *r.Token
+	id := reservationSessionID(r.ID)
+	if se, ok := s.sessions[id]; ok {
+		if se.Status != SessionReservation {
+			return nil
+		}
+		// The reservation was replaced: the same Session, with what the new
+		// request says.
+		if se.Token != nil && *se.Token == token && se.AuthorizationReference == r.AuthorizationReference {
+			return nil
+		}
+		se.Token, se.AuthorizationReference = &token, r.AuthorizationReference
+		se.LastUpdated = s.nextUpdatedLocked(se.LastUpdated)
+		return []Event{s.sessionEvent(se)}
+	}
+	now := s.now().UTC().Truncate(time.Millisecond)
+	s.sessionSeq++
+	se := &Session{
+		ID: id, ChargePointID: r.ChargePointID, EVSEUID: r.EVSEUID, ConnectorID: r.ConnectorID,
+		LocationID: s.cfg.Location.ID, OCPIConnectorID: e.Connectors[0].ID, Currency: s.currency(),
+		Token: &token, AuthMethod: AuthCommand, AuthorizationReference: r.AuthorizationReference,
+		StartedAt: now, boundaryAt: now, Status: SessionReservation, seq: s.sessionSeq,
+	}
+	se.LastUpdated = s.nextUpdatedLocked(time.Time{})
+	s.sessions[id] = se
+	return []Event{s.sessionEvent(se)}
+}
+
+// endReservationSessionLocked completes the Session of a reservation that
+// ended without a charging session: "When a reservation does not result in a
+// charging session, the Session object `status` SHALL be set to: `COMPLETED`"
+// (mod_sessions.asciidoc, Reservation). It is not given a CDR: "A CDR might be
+// created even if no energy was transferred", "An unused Reservation ... MAY
+// result in cost being made, thus also a CDR", and cpms's static tariff prices
+// no reservation. A reservation consumed by a transaction is not ended here:
+// its Session goes on as the charging session.
+func (s *Service) endReservationSessionLocked(r *reservation, reason string) []Event {
+	if reason == ReservationConsumed {
+		return nil
+	}
+	se, ok := s.sessions[reservationSessionID(r.ID)]
+	if !ok || se.Status != SessionReservation {
+		return nil
+	}
+	at := s.now().UTC().Truncate(time.Millisecond)
+	if reason == ReservationExpired && r.ExpiresAt.Before(at) {
+		// The timer can fire late; the reservation ended when it said.
+		at = r.ExpiresAt.UTC().Truncate(time.Millisecond)
+	}
+	return s.completeReservationSessionLocked(se, at)
+}
+
+func (s *Service) completeReservationSessionLocked(se *Session, at time.Time) []Event {
+	se.EndedAt = at
+	if se.EndedAt.Before(se.StartedAt) {
+		se.EndedAt = se.StartedAt
+	}
+	se.Status = SessionCompleted
+	se.LastUpdated = s.nextUpdatedLocked(se.LastUpdated)
+	events := []Event{s.sessionEvent(se)}
+	s.pruneSessionsLocked()
+	return events
 }
 
 func (s *Service) sessionEvent(se *Session) Event {
@@ -520,7 +675,7 @@ func (s *Service) completeSessionLocked(cpID string, tx *Transaction, meterStopW
 func (s *Service) pruneSessionsLocked() {
 	var done []*Session
 	for _, se := range s.sessions {
-		if !se.Active() {
+		if se.Completed() {
 			done = append(done, se)
 		}
 	}
@@ -530,7 +685,9 @@ func (s *Service) pruneSessionsLocked() {
 	sort.Slice(done, func(i, j int) bool { return done[i].LastUpdated.Before(done[j].LastUpdated) })
 	for _, se := range done[:len(done)-MaxCompletedSessions] {
 		delete(s.sessions, se.ID)
-		delete(s.sessionByTx, sessionKey(se.ChargePointID, se.TransactionID))
+		if se.TransactionID != "" {
+			delete(s.sessionByTx, sessionKey(se.ChargePointID, se.TransactionID))
+		}
 	}
 }
 
@@ -590,6 +747,19 @@ func (s *Service) Session(id string) (Session, bool) {
 		if strings.EqualFold(k, id) {
 			return se.clone(), true
 		}
+	}
+	return Session{}, false
+}
+
+// SessionOfTransaction returns the session of an OCPP transaction. Its id is
+// the transaction's for a session that started with it, and the one of the
+// reservation it redeemed for one that began as a reservation.
+func (s *Service) SessionOfTransaction(cpID, txID string) (Session, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	if id, ok := s.sessionByTx[sessionKey(cpID, txID)]; ok {
+		return s.sessions[id].clone(), true
 	}
 	return Session{}, false
 }

@@ -205,7 +205,12 @@ func cdrLocation(cfg *config.Config, se Session) (CDRLocation, bool) {
 // When the tariff prices time, each carries its TIME too, shares of the total
 // that add up to it exactly.
 func (s *Service) BuildCDR(se Session, id string, now time.Time) (CDR, bool) {
-	if se.Active() || !se.Shareable() {
+	// A session that is not over has no CDR yet, and one that never had a
+	// transaction was a reservation that did not become a charging session:
+	// "A CDR might be created even if no energy was transferred ... just for the
+	// costs of the reservation" is optional, and cpms's static tariff prices
+	// none, so it makes no CDR for it.
+	if !se.Completed() || se.TransactionID == "" || !se.Shareable() {
 		return CDR{}, false
 	}
 	loc, ok := cdrLocation(s.cfg, se)

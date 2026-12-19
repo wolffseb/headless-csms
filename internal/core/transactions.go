@@ -119,12 +119,12 @@ func (s *Service) StartTransaction(cpID string, t TransactionStart) Transaction 
 		tx.ReservationID = r.ID
 		res := r.Reservation
 		redeemed = &res
-		events = append(events, s.endLocked(r, ReservationConsumed))
+		events = append(events, s.endLocked(r, ReservationConsumed)...)
 	} else if r := s.reservationOnEVSELocked(cpID, uid); r != nil {
 		s.log.Warn("a session started on a reserved EVSE with a tag other than the reserved one; the station has dropped or consumed the reservation, dropping it",
 			"charge_point", cpID, "evse", uid, "reservation_id", r.ID,
 			"reserved_for", r.IDTag, "session_tag", t.IDTag)
-		events = append(events, s.endLocked(r, ReservationFailed))
+		events = append(events, s.endLocked(r, ReservationFailed)...)
 	}
 	cp.transactions[t.ID] = tx
 	cp.lastSeen = s.now()

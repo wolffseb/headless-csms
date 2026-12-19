@@ -203,10 +203,11 @@ func (s *Sender) Status() Status {
 	return st
 }
 
-// markActive marks every active session dirty.
+// markActive marks every session that is not over dirty: active ones, and
+// reservations waiting for the driver.
 func (s *Sender) markActive() {
 	for _, se := range s.opts.Core.Sessions() {
-		if se.Active() {
+		if se.Open() {
 			s.mark(se.ID)
 		}
 	}
@@ -305,6 +306,9 @@ type worker struct {
 	registration time.Time
 	sentPeriods  int
 	sentUpdated  time.Time
+	// sentStart is the start_date_time the partner has. It moves when a
+	// reservation becomes a charging session.
+	sentStart time.Time
 	// seen is the last_updated of the session as the last attempt read it.
 	seen time.Time
 }
@@ -398,7 +402,7 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 		return finished
 	}
 	w.seen = se.LastUpdated
-	over := !se.Active()
+	over := se.Completed()
 	idle := sent
 	if over {
 		idle = finished
@@ -432,7 +436,7 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 	method := "PATCH"
 	var err error
 	if w.put {
-		_, err = s.opts.Registration.Client().Patch(rctx, target, patchOf(se, w.sentPeriods))
+		_, err = s.opts.Registration.Client().Patch(rctx, target, patchOf(se, w.sentPeriods, w.sentStart))
 	} else {
 		method = "PUT"
 		_, err = s.opts.Registration.Client().Put(rctx, target, putOf(cfg, se))
@@ -443,7 +447,7 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 		s.status.LastSuccess = s.now()
 		s.mu.Unlock()
 		w.put, w.registration = true, reg.RegisteredAt
-		w.sentPeriods, w.sentUpdated = len(se.Periods), se.LastUpdated
+		w.sentPeriods, w.sentUpdated, w.sentStart = len(se.Periods), se.LastUpdated, se.StartedAt
 		s.log.Debug("pushed a session", "session_id", se.ID, "method", method, "status", string(se.Status),
 			"kwh", se.KWh(), "periods", len(se.Periods))
 		return idle
