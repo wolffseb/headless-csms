@@ -198,7 +198,9 @@ of such a tag, it has no Session and nothing is sent.
 | Meter readings arrive | One `PATCH` per debounce window, with the new periods and the `kwh` of the last. |
 | The transaction stops | A `PATCH` with `status: COMPLETED`, `end_date_time`, the final `kwh` and the last period. |
 | Another transaction starts on the same connector | The old session completes with the energy its readings showed (nothing closed it, so that is a lower bound), at the new start. |
-| A `StopTransaction` for a transaction cpms does not know (it started while cpms was down and was never recorded) | No session exists, so none is sent. cpms logs that it accepted a stop for an unknown transaction. |
+| A `StopTransaction` for a transaction cpms does not know (it started while cpms was down and was never recorded) | No session exists, so none is sent, and no CDR is made: a session made from a stop alone would have no start time, token or EVSE. cpms accepts the stop (OCPP has no other answer, and a refusal makes the station retry for ever) and logs it, with the transaction id, `meter_stop`, `timestamp`, `reason` and `id_tag` it carried; that log line is all that is kept. |
+| The station was offline and delivers what it queued | Each meter reading keeps the time the station took it, so a burst gives charging periods that start at those times, in order (`last_updated` is when cpms changed the session). A `MeterValues` with several entries is read entry by entry, oldest first. See [offline](#a-station-that-was-offline). |
+| A `StartTransaction` the station sends again (its answer was lost) | The same transaction: it gets the same id and answer, and no second session is made. See [offline](#a-station-that-was-offline). |
 | cpms restarts during a session | The session is reloaded from `state.json` with its id, periods and `last_updated`. cpms sends it again from a `PUT` and carries on. |
 | A partner registers, or a new one replaces the old | It gets the running session from a `PUT` with its next change. |
 | No registration, or no `sessions` receiver | Nothing is sent. Sessions are recorded all the same. |
@@ -209,6 +211,35 @@ queued](https://github.com/ocpi/ocpi/blob/release-2.3.0-bugfixes/transport_and_f
 
 Each session has its own sender, so a partner that is slow for one does not hold up another,
 and nothing here ever waits for OCPP.
+
+## A station that was offline
+
+A station that loses its connection keeps charging and queues what happens
+(OCPP 1.6 §3.7), and delivers it in order when it is back. What the partner sees:
+
+- **Meter readings** are stamped with the times in the station's `MeterValues`, not with the time they
+  arrive. A reading closes a charging period that started where the previous one ended, so a replayed
+  burst is a run of periods with the original times. A reading that is not later than the last one,
+  or whose register is lower, is ignored, as for any reading.
+- **A repeated `StartTransaction`.** If the connection drops after cpms processed one and before the
+  answer arrived, the station sends the same message again. A start with the same connector, `idTag`,
+  `meterStart` and `timestamp` as a transaction cpms already holds (running, ended or refused) is that
+  transaction: it is answered with the first one's id (`Accepted`, or `Invalid` if the first was
+  refused) and nothing is recorded twice. Without it the first session would end as superseded, with
+  a made-up CDR, beside the real one. A start without a `timestamp` cannot be recognised, and is
+  new.
+- **A `StopTransaction` for a transaction cpms never saw start** has no session to complete (see the
+  table above).
+- **A reservation cpms had already ended** (its expiry passed, or its `ReserveNow` timed out) can be
+  redeemed by a station that held it all the same; its `StartTransaction` names the reservation. The
+  reservation's own Session is `COMPLETED`, and a completed Session does not change, so the charging session is an
+  ordinary new one, with its own id, and it takes the token and `authorization_reference` of the
+  `RESERVE_NOW`, so that it is sent and has a CDR. cpms remembers the newest 50 ended reservations that
+  carried a token, in memory only: after a restart of cpms, or for a reservation made at the terminal
+  (no eMSP token), the session is an ordinary one without a token, and is [not sent](#sessions-without-an-emsp-token).
+  The tag is no longer one cpms vouches for, so the station's request is a
+  [real-time authorization](ocpi-tokens.md#real-time-authorization): an eMSP that does not allow its own
+  token gets `Invalid`, and there is no session.
 
 ## Retries
 
