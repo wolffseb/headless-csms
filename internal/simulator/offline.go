@@ -325,6 +325,7 @@ func (s *Simulator) giveUpStartLocked(m *txMessage) {
 func (s *Simulator) endSessionLocked(c *connector) {
 	stopMeterLocked(c)
 	c.transactionID = 0
+	c.idTag = ""
 	c.status = v16.StatusAvailable
 }
 

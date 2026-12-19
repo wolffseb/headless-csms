@@ -17,6 +17,8 @@ stations, each with one or more EVSEs, on a single listener.
 - takes **OCPI commands** (`RESERVE_NOW`, `CANCEL_RESERVATION`, `START_SESSION`,
   `STOP_SESSION`, `UNLOCK_CONNECTOR`) from the partner, answers each at once, and posts the
   station's result to its `response_url`, so a backend can reserve the station over OCPI;
+- **pushes OCPI sessions** to the partner: a `PUT` when a session starts, `PATCH`es with
+  `kwh` and charging periods as the meter runs, and a final `PATCH` `COMPLETED`;
 - shows the stations in a **terminal UI** (`cpms run`): select an EVSE, then reserve, start,
   stop, unlock or refresh it with one key;
 - includes a **charge point simulator**, so all of it runs on a laptop without hardware;

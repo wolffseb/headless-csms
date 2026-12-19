@@ -206,6 +206,15 @@ type Service struct {
 	// tagGrants are the tags an OCPI START_SESSION vouched for, lowercased,
 	// and until when (see tags.go). In memory only: the window is minutes.
 	tagGrants map[string]time.Time
+	// sessions are the OCPI sessions by id, active and completed (see
+	// sessions.go); sessionByTx finds one by charge point and transaction.
+	sessions    map[string]*Session
+	sessionByTx map[string]string
+	sessionSeq  uint64
+	// grants are the eMSP authorizations waiting for their session, and
+	// resolver names the token of a tag nobody vouched for. In memory only.
+	grants   []*grant
+	resolver TokenResolver
 
 	// The next id to hand out. Ids start at 1: OCPP 1.6 uses transaction id 0
 	// to mean "refused", and a zero reservation id reads as "none".
@@ -248,6 +257,12 @@ func WithStore(store Store) Option {
 	return func(s *Service) { s.store = store }
 }
 
+// WithTokenResolver sets the TokenResolver the sessions use; see
+// SetTokenResolver.
+func WithTokenResolver(r TokenResolver) Option {
+	return func(s *Service) { s.resolver = r }
+}
+
 // WithLogger sets where core reports problems it cannot hand back to a
 // caller, such as a failed write after the station has already acted.
 func WithLogger(log *slog.Logger) Option {
@@ -275,6 +290,8 @@ func New(cfg *config.Config, opts ...Option) *Service {
 		cps:               make(map[string]*chargePointState),
 		reservations:      make(map[int]*reservation),
 		tagGrants:         make(map[string]time.Time),
+		sessions:          make(map[string]*Session),
+		sessionByTx:       make(map[string]string),
 		nextReservationID: 1,
 		nextTransactionID: 1,
 		nextRemoteStartID: 1,
@@ -564,10 +581,18 @@ func (s *Service) RecordMeterValues(cpID string, connectorID int, txID string, r
 		tx, ok := cp.transactions[txID]
 		stale = !ok || !tx.Active() || tx.EVSEUID != uid
 	}
+	var sessionEvents []Event
 	if !stale {
 		cp.readings[uid] = cp.readings[uid].merge(r)
+		// The reading is also the session's: it closes a charging period.
+		if se := s.activeSessionOnLocked(cpID, uid, txID); se != nil {
+			sessionEvents = s.recordSessionReadingLocked(se, r)
+		}
 	}
 	s.mu.Unlock()
+	if len(sessionEvents) > 0 {
+		s.persistOrLog("a session's meter reading", 0)
+	}
 
 	if stale {
 		s.log.Info("not keeping a meter reading for a transaction that is not running on the EVSE",
@@ -577,6 +602,7 @@ func (s *Service) RecordMeterValues(cpID string, connectorID int, txID string, r
 	s.bus.publish(Event{
 		Kind: EventMeterValues, At: at, ChargePointID: cpID, EVSEUID: uid, Detail: r.Summary,
 	})
+	s.publishAll(sessionEvents)
 }
 
 // EVSEStatus returns the effective status of one EVSE.

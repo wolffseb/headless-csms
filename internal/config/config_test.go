@@ -167,6 +167,11 @@ func TestInvalidConfigsNameTheOffendingField(t *testing.T) {
 		mutate:    rep("party_id: EXA", "party_id: EXAT", 1),
 		wantPaths: []string{"ocpi.party_id"},
 	}, {
+		// Session.currency is string(3), an ISO 4217 code (mod_sessions.asciidoc).
+		name:      "currency that is not three uppercase letters",
+		mutate:    rep("  token_c:", "  currency: eur\n  token_c:", 1),
+		wantPaths: []string{"ocpi.currency"},
+	}, {
 		name:      "public base url with a non-http scheme",
 		mutate:    rep("public_base_url: http://192.168.1.10:8080/ocpi", "public_base_url: ftp://192.168.1.10/ocpi", 1),
 		wantPaths: []string{"ocpi.public_base_url"},
@@ -446,6 +451,7 @@ func TestLoadAppliesDefaults(t *testing.T) {
 		{"ocpi_bind", cfg.Server.OCPIBind, config.DefaultOCPIBind},
 		{"push.debounce", cfg.OCPI.Push.Debounce.Duration(), config.DefaultPushDebounce},
 		{"push.max_retries", cfg.OCPI.Push.MaxRetries, config.DefaultPushMaxRetries},
+		{"currency", cfg.OCPI.Currency, config.DefaultCurrency},
 		// publish=false would hide the location from every driver: cpms
 		// never sends publish_allowed_to.
 		{"location.publish", cfg.Location.IsPublished(), true},

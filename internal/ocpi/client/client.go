@@ -191,6 +191,18 @@ func (c *Client) Do(ctx context.Context, method, url string, body any) (*Respons
 		from, to := c.route()
 		ocpi.SetRouting(req.Header, from, to)
 	}
+	// Functional modules are routed, so their calls carry the four routing
+	// headers; the configuration modules (credentials, versions) never do.
+	if r, ok := ocpi.RoutingFrom(ctx); ok {
+		for name, v := range map[string]string{
+			"OCPI-from-country-code": r.FromCountryCode, "OCPI-from-party-id": r.FromPartyID,
+			"OCPI-to-country-code": r.ToCountryCode, "OCPI-to-party-id": r.ToPartyID,
+		} {
+			if v != "" {
+				req.Header.Set(name, v)
+			}
+		}
+	}
 
 	start := time.Now()
 	resp, err := c.http.Do(req)

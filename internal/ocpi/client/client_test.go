@@ -276,3 +276,47 @@ func TestClientRouted(t *testing.T) {
 		}
 	}
 }
+
+// transport_and_format.asciidoc, Message Routing Headers: a request to a
+// functional module carries OCPI-from-country-code, OCPI-from-party-id,
+// OCPI-to-country-code and OCPI-to-party-id. The configuration modules
+// (credentials, versions) "SHALL NOT" use them, so a call without routing in
+// its context sends none.
+func TestClientSendsRoutingHeadersOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
+	rec, srv := newPeer(t)
+	c := client.New(client.Options{Token: func() string { return "t" }})
+
+	if _, err := c.Put(context.Background(), srv.URL+"/x", map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := ocpi.WithRouting(context.Background(), ocpi.Routing{
+		FromCountryCode: "DE", FromPartyID: "EXA", ToCountryCode: "NL", ToPartyID: "ABC",
+	})
+	if _, err := c.Patch(ctx, srv.URL+"/x", map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	// An empty field leaves its header out.
+	partial := ocpi.WithRouting(context.Background(), ocpi.Routing{FromCountryCode: "DE", FromPartyID: "EXA"})
+	if _, err := c.Patch(partial, srv.URL+"/x", map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+
+	got := rec.all()
+	names := []string{"OCPI-from-country-code", "OCPI-from-party-id", "OCPI-to-country-code", "OCPI-to-party-id"}
+	for _, n := range names {
+		if v := got[0].header.Get(n); v != "" {
+			t.Errorf("a call without routing sent %s: %s", n, v)
+		}
+	}
+	for n, want := range map[string]string{
+		"OCPI-from-country-code": "DE", "OCPI-from-party-id": "EXA", "OCPI-to-country-code": "NL", "OCPI-to-party-id": "ABC",
+	} {
+		if v := got[1].header.Get(n); v != want {
+			t.Errorf("%s = %q, want %q", n, v, want)
+		}
+	}
+	if got[2].header.Get("OCPI-from-party-id") != "EXA" || got[2].header.Get("OCPI-to-party-id") != "" {
+		t.Errorf("partial routing: %v", got[2].header)
+	}
+}

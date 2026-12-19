@@ -45,7 +45,8 @@ func TestSecondStartOnAConnectorEndsTheFirst(t *testing.T) {
 	for _, e := range events {
 		got = append(got, string(e.Kind)+":"+e.TransactionID)
 	}
-	want := []string{"transaction_stopped:1", "charging_profile_cleared:1", "transaction_started:3"}
+	// The superseded transaction's session completes, and the new one begins.
+	want := []string{"transaction_stopped:1", "charging_profile_cleared:1", "session_updated:1", "transaction_started:3", "session_updated:3"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("events = %v, want %v", got, want)
 	}
@@ -127,8 +128,8 @@ func TestStartWithTheSameIDOnAConnectorReplacesItWithoutEndingIt(t *testing.T) {
 	for _, e := range collect(t, r.events) {
 		got = append(got, string(e.Kind)+":"+e.TransactionID)
 	}
-	if strings.Join(got, " ") != "transaction_started:7" {
-		t.Errorf("events = %v, want only transaction_started:7", got)
+	if strings.Join(got, " ") != "transaction_started:7 session_updated:7" {
+		t.Errorf("events = %v, want only transaction_started:7 and its session", got)
 	}
 	if active := r.svc.ActiveTransactions("EVSE-1"); len(active) != 1 || active[0].ID != "7" {
 		t.Errorf("active on EVSE-1 = %+v, want only 7", active)

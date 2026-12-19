@@ -21,6 +21,7 @@ import (
 	"github.com/wolffseb/cli-cpms/internal/ocpi/credentials"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/locations"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/push"
+	ocpisessions "github.com/wolffseb/cli-cpms/internal/ocpi/sessions"
 	"github.com/wolffseb/cli-cpms/internal/ocpp"
 	"github.com/wolffseb/cli-cpms/internal/ocpp/csms"
 	"github.com/wolffseb/cli-cpms/internal/ocpp/ocppj"
@@ -222,6 +223,20 @@ func run(cmd *cobra.Command, cfg *config.Config, statePath, socketPath string, l
 		return err
 	}
 	pusher.Start(ctx)
+	// The sessions sender pushes the OCPI sessions core keeps. Like the
+	// pusher it lives on ctx and never blocks OCPP.
+	sessionSender, err := ocpisessions.New(ocpisessions.Options{Config: cfg, Core: svc, Registration: registrar, Log: logger})
+	if err != nil {
+		cancelRun()
+		commands.Close()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+		defer cancel()
+		_ = pusher.Wait(shutdownCtx)
+		_ = ocpiServer.Shutdown(shutdownCtx)
+		_ = server.Shutdown(shutdownCtx)
+		return err
+	}
+	sessionSender.Start(ctx)
 	ctl.AttachPush(pusher)
 	ctl.Serve(ctx)
 
@@ -288,6 +303,9 @@ func run(cmd *cobra.Command, cfg *config.Config, statePath, socketPath string, l
 	// cancelling any PATCH in flight.
 	if err := pusher.Wait(ocpiCtx); err != nil {
 		logger.Warn("the OCPI status push did not stop within the grace", "error", err)
+	}
+	if err := sessionSender.Wait(ocpiCtx); err != nil {
+		logger.Warn("the OCPI sessions push did not stop within the grace", "error", err)
 	}
 	// Stop taking commands before the station connection goes away, so no
 	// command is half-sent into a closing socket.
