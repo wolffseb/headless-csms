@@ -80,10 +80,13 @@ func TestMeterValuesArePatchedWithOnlyTheNewPeriods(t *testing.T) {
 	r.emsp.wait(1)
 
 	// A burst of three readings: one PATCH, three periods, the kWh of the last.
+	// The readings carry their own times and the clock stays put: advancing it
+	// by 10s between them would run past the 500ms debounce, and the timer
+	// armed by the first reading could fire before the third was delivered. A
+	// burst is readings inside one debounce window, so the window must not move.
+	base := r.clk.Now()
 	for i, wh := range []int{1500, 2200, 3000} {
-		r.clk.Advance(10 * time.Second)
-		r.reading(0, "1", wh)
-		_ = i
+		r.readingAt(0, "1", wh, base.Add(time.Duration(i+1)*10*time.Second))
 	}
 	r.settle()
 	r.waitTimer(1)
@@ -107,7 +110,7 @@ func TestMeterValuesArePatchedWithOnlyTheNewPeriods(t *testing.T) {
 	}
 
 	// The next reading adds one period; the three sent are not sent again.
-	r.clk.Advance(10 * time.Second)
+	r.clk.Advance(40 * time.Second) // the last reading of the burst was at +30s
 	r.reading(0, "1", 3500)
 	r.flush()
 	reqs = r.emsp.wait(3)
@@ -315,6 +318,11 @@ func TestNothingIsSentWithoutAPartnerOrASessionsEndpoint(t *testing.T) {
 		r := newRig(t)
 		r.startSession(0, "1", "", 0)
 		r.flush()
+		// flush returns once the timer has fired, not once the worker has
+		// handled it. A reading that lands before the worker takes its wake
+		// token is covered by that send (nothing, here) and arms no timer, so
+		// the next flush would wait for one that never comes.
+		r.idle()
 		r.reading(0, "1", 700)
 		r.settle()
 		r.flush()

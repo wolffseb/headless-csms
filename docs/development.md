@@ -10,6 +10,7 @@
 | `make test` | Runs the test suite |
 | `make race` | The same under the race detector |
 | `make lint` | `golangci-lint` (see below) |
+| `make compliance` | The [OCPI compliance suite](compliance.md) alone; `make test` runs it too |
 | `make ci` | Everything CI runs: gofmt check, `go vet`, lint, `go test -race` |
 
 ```sh
