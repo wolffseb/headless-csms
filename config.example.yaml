@@ -72,6 +72,31 @@ ocpi:
     # Retries after the first attempt, with exponential backoff (1s, 2s, 4s…,
     # at most 30s), before the change is dropped with an error log.
     max_retries: 5
+  # The tariff every session is billed with, which cpms puts into the CDR it
+  # sends when the session ends. One static tariff for the whole station, in
+  # the currency above; without it charging is free, and the CDRs say so
+  # (OCPI's Free of Charge tariff). Prices exclude VAT and are written as
+  # decimals with at most 4 decimal places.
+  # tariff:
+  #   # Tariff.id, at most 36 characters, printable ASCII.
+  #   id: STATIC-2026
+  #   # Per kWh. Zero is allowed.
+  #   energy_price: 0.35
+  #   # Per hour of the session, from start to end. Optional.
+  #   time_price: 0
+  #   # Once per session. Optional.
+  #   flat_fee: 0
+  #   # Percentage added on top of every price, 0 to 100. Optional.
+  #   vat: 19
+  #   # Bill in blocks of this many Wh, and of this many seconds: consumed
+  #   # amounts are rounded up to a multiple of the step, once per session
+  #   # (OCPI step_size). Optional, default 1.
+  #   energy_step_size: 1
+  #   time_step_size: 1
+  cdrs:
+    # A CDR the partner does not accept is sent again, after 1s, 2s, 4s...,
+    # until it is accepted. This caps the wait. Optional, default 5m.
+    max_backoff: 5m
 
 # Static OCPI Location data. Served verbatim; only the per-EVSE status is
 # filled in live from the OCPP connection.
