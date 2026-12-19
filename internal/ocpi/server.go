@@ -29,6 +29,12 @@ type Options struct {
 	Auth Authenticator
 	// Log gets one debug line per request. It never sees a token.
 	Log *slog.Logger
+	// Party is us: the FROM of the routing headers on every response of a
+	// Functional Module. Zero leaves them out.
+	Party Party
+	// Partner is the registered counterparty, the TO of those headers when
+	// the request does not name its sender. Nil, or false, leaves them out.
+	Partner func() (Party, bool)
 	// Now stamps response envelopes; nil means time.Now. Tests pin it.
 	Now func() time.Time
 	// ReadTimeout, WriteTimeout and IdleTimeout bound reading a whole
@@ -120,10 +126,10 @@ func New(opts Options) (*Server, error) {
 
 	// The versions module needs no Module entry: it is not listed in version
 	// details, and every token that may do anything may read it.
-	if err := s.handle(http.MethodGet, prefix+"/versions", AccessRegistration, s.serveVersions); err != nil {
+	if err := s.handle(http.MethodGet, prefix+"/versions", AccessRegistration, false, s.serveVersions); err != nil {
 		return nil, err
 	}
-	if err := s.handle(http.MethodGet, prefix+"/"+Version, AccessRegistration, s.serveVersionDetails); err != nil {
+	if err := s.handle(http.MethodGet, prefix+"/"+Version, AccessRegistration, false, s.serveVersionDetails); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -186,7 +192,7 @@ func (s *Server) Register(m Module) error {
 		if sub := strings.Trim(r.Path, "/"); sub != "" {
 			p += "/" + sub
 		}
-		if err := s.handle(r.Method, p, m.Access, r.Handler); err != nil {
+		if err := s.handle(r.Method, p, m.Access, IsFunctionalModule(m.Identifier), r.Handler); err != nil {
 			return fmt.Errorf("ocpi: module %s: %w", m.Identifier, err)
 		}
 	}
@@ -196,8 +202,9 @@ func (s *Server) Register(m Module) error {
 
 // handle mounts h behind the access check, both with and without a trailing
 // slash: OCPI peers disagree about it (the spec's own pagination examples use
-// one), and a 404 over a slash is miserable to debug.
-func (s *Server) handle(method, pattern string, need Access, h http.HandlerFunc) (err error) {
+// one), and a 404 over a slash is miserable to debug. A Functional Module's
+// answers, the 401 included, carry the routing headers.
+func (s *Server) handle(method, pattern string, need Access, functional bool, h http.HandlerFunc) (err error) {
 	// ServeMux panics on a conflicting pattern; a module clashing with
 	// another is a wiring error to report, not a crash.
 	defer func() {
@@ -207,6 +214,9 @@ func (s *Server) handle(method, pattern string, need Access, h http.HandlerFunc)
 	}()
 
 	guarded := s.authorize(need, h)
+	if functional {
+		guarded = s.routed(guarded)
+	}
 	s.mux.Handle(method+" "+pattern, guarded)
 	s.mux.Handle(method+" "+pattern+"/{$}", guarded)
 	return nil
