@@ -22,6 +22,19 @@ func takeKind(m *emsp.EMSP, kind emsp.Kind, module string) []emsp.Violation {
 	return m.Consume(func(v emsp.Violation) bool { return v.Kind == kind && v.Module == module })
 }
 
+// requireNoRetry checks that cpms's senders never saw a failure: the answer to a
+// broken copy is for the log only, so the real message is not a retry of
+// anything and cpms never "repaired" what it did not know was wrong.
+func (r *rig) requireNoRetry() {
+	r.t.Helper()
+	out := r.runOut.String()
+	for _, bad := range []string{"will retry", "will be sent again", "giving up", "will not be retried", "was refused"} {
+		if strings.Contains(out, bad) {
+			r.t.Errorf("cpms's log says %q: a sender saw a failure of the faulty message\n%s", bad, lastLines(out, 40))
+		}
+	}
+}
+
 func requireOneViolation(t *testing.T, what string, got []emsp.Violation, wantRule string) emsp.Violation {
 	t.Helper()
 	if len(got) != 1 {
@@ -73,6 +86,10 @@ func TestScenarioFaultBrokenSession(t *testing.T) {
 	}
 	if n := len(m.Sessions()); n != 1 {
 		t.Errorf("%d sessions at the mock, want 1", n)
+	}
+	r.requireNoRetry()
+	if n := m.Received(emsp.ModSessions, http.MethodPut); n != 2 {
+		t.Errorf("%d session PUTs, want the broken copy and the real one", n)
 	}
 	// Used up: nothing is armed any more.
 	if out := r.mustCLI("fault", "status"); !strings.Contains(out, "nothing is armed") {
@@ -193,8 +210,10 @@ func TestScenarioFaultBrokenCDR(t *testing.T) {
 	if _, ok := cdr.Body["total_energy"].(interface{ Float64() (float64, error) }); !ok {
 		t.Errorf("the stored CDR's total_energy = %v (%T), want the real number", cdr.Body["total_energy"], cdr.Body["total_energy"])
 	}
-	// cpms never saw the broken copy's answer: the CDR is accepted, once.
+	// cpms never saw the broken copy's answer: the CDR is accepted, at the first
+	// attempt, with no retry.
 	r.waitCDRAccepted()
+	r.requireNoRetry()
 	if n := m.Received(emsp.ModCDRs, http.MethodPost); n != 2 {
 		t.Errorf("%d POSTs, want the broken copy and the real CDR", n)
 	}

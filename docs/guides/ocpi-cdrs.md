@@ -173,6 +173,8 @@ queued; `cdr list` shows how it went.
 id**. The partner sees that id a second time. **That is deliberate**: it is for testing what a
 partner does with a duplicate, and it is not a way to correct a bill (a CDR cannot be changed).
 A CDR that is still being sent is refused: it is already on its way.
+To test a partner with a duplicate or a broken message of any module, without a CDR to resend, use
+[the fault switch](ocpi-fault-switch.md).
 
 ### Credit CDRs
 
