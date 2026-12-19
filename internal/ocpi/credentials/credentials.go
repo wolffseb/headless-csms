@@ -539,7 +539,7 @@ func (r *Registrar) servePost(w http.ResponseWriter, req *http.Request) {
 		return nil
 	}); err != nil {
 		r.log.Error("ocpi registration could not be stored", "error", err)
-		ocpi.WriteError(w, http.StatusInternalServerError, ocpi.StatusServerError, "registration could not be stored")
+		ocpi.WriteStatus(w, ocpi.StatusServerError, "registration could not be stored", nil)
 		return
 	}
 
@@ -579,7 +579,7 @@ func (r *Registrar) servePut(w http.ResponseWriter, req *http.Request) {
 		return nil
 	}); err != nil {
 		r.log.Error("ocpi registration update could not be stored", "error", err)
-		ocpi.WriteError(w, http.StatusInternalServerError, ocpi.StatusServerError, "registration could not be stored")
+		ocpi.WriteStatus(w, ocpi.StatusServerError, "registration could not be stored", nil)
 		return
 	}
 
@@ -611,7 +611,7 @@ func (r *Registrar) serveDelete(w http.ResponseWriter, req *http.Request) {
 		return nil
 	}); err != nil {
 		r.log.Error("ocpi unregistration could not be stored", "error", err)
-		ocpi.WriteError(w, http.StatusInternalServerError, ocpi.StatusServerError, "unregistration could not be stored")
+		ocpi.WriteStatus(w, ocpi.StatusServerError, "unregistration could not be stored", nil)
 		return
 	}
 	r.log.Info("ocpi unregistered by the partner", "party", Party(reg))
@@ -725,7 +725,7 @@ func decodeCredentials(w http.ResponseWriter, req *http.Request) (credentialsObj
 		return creds, false
 	}
 	if msg := creds.problem(); msg != "" {
-		ocpi.WriteError(w, http.StatusBadRequest, ocpi.StatusInvalidParameters, msg)
+		ocpi.WriteStatus(w, ocpi.StatusInvalidParameters, msg, nil)
 		return creds, false
 	}
 	return creds, true
