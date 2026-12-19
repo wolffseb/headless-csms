@@ -77,11 +77,11 @@ Built in tracked steps. Each lands as its own pull request.
 Also done, outside the numbered steps: meter readings, `cpms config set`, and
 [smart charging](guides/smart-charging.md).
 
-Also done: the OCPI [Sessions](guides/ocpi-sessions.md) push (sender, push model), and the
-[CDRs](guides/ocpi-cdrs.md) push with one static tariff.
+Also done: the OCPI [Sessions](guides/ocpi-sessions.md) push (sender, push model), the
+[CDRs](guides/ocpi-cdrs.md) push with one static tariff, and the Sessions and CDRs sender
+interfaces (`GET` with a date range and pagination, the pull model).
 
-**Out of scope for now:** the OCPI Booking module, the Sessions and CDRs sender interfaces
-(`GET`), the Tariffs module and tariffs beyond the one static tariff, payment terminals, multiple OCPI versions, and any web UI.
+**Out of scope for now:** the OCPI Booking module, the Tariffs module and tariffs beyond the one static tariff, payment terminals, multiple OCPI versions, and any web UI.
 
 | | |
 |---|---|
