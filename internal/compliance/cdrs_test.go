@@ -91,12 +91,19 @@ func TestScenarioCDRAfterASession(t *testing.T) {
 	if n := len(m.CDRs()); n != 1 {
 		t.Errorf("%d CDRs, want 1", n)
 	}
-	// The mock has the CDR as soon as cpms is answered; cpms notes it a moment
-	// later.
+	r.waitCDRAccepted()
+}
+
+// waitCDRAccepted waits until `cpms cdr list` shows the (only) CDR as
+// accepted. The mock has a CDR as soon as cpms is answered; cpms notes the
+// answer a moment later, and until then a resend is refused ("still being
+// sent") and a credit too ("not accepted by the partner").
+func (r *rig) waitCDRAccepted() {
+	r.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for !strings.Contains(r.mustCLI("cdr", "list"), "accepted") {
 		if time.Now().After(deadline) {
-			t.Fatalf("cpms does not list the CDR as accepted:\n%s", r.mustCLI("cdr", "list"))
+			r.t.Fatalf("cpms does not list the CDR as accepted:\n%s", r.mustCLI("cdr", "list"))
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -292,6 +299,7 @@ func TestScenarioCDRResendAndCredit(t *testing.T) {
 	r.chargeAndStop("ref-CDR-5")
 	orig := m.WaitForCDR(t, 15*time.Second, func(emsp.CDRRecord) bool { return true })
 	id := orig.ID
+	r.waitCDRAccepted()
 
 	r.mustCLI("cdr", "resend", id)
 	m.WaitFor(t, "the resent CDR", 15*time.Second, func() bool { return m.Received(emsp.ModCDRs, http.MethodPost) >= 2 })
@@ -299,6 +307,9 @@ func TestScenarioCDRResendAndCredit(t *testing.T) {
 	if len(dup) != 1 {
 		t.Fatalf("%d duplicate violations after a resend, want 1: %v", len(dup), m.Violations())
 	}
+	// The resend is pending until cpms has the second answer, and only an
+	// accepted CDR can be credited.
+	r.waitCDRAccepted()
 
 	r.mustCLI("cdr", "credit", id)
 	credit := m.WaitForCDR(t, 15*time.Second, func(c emsp.CDRRecord) bool { return c.Body["credit"] == true })
