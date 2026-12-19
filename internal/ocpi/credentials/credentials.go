@@ -26,6 +26,7 @@ import (
 
 	"github.com/wolffseb/cli-cpms/internal/ocpi"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/client"
+	"github.com/wolffseb/cli-cpms/internal/ocpi/fault"
 	"github.com/wolffseb/cli-cpms/internal/state"
 )
 
@@ -57,6 +58,9 @@ type Options struct {
 	HTTP *http.Client
 	// Log never sees a token.
 	Log *slog.Logger
+	// Faults is the fault switch, which the calls to the Functional Modules
+	// of the counterparty consult; nil means none.
+	Faults *fault.Switch
 	// Now stamps the registration; nil means time.Now.
 	Now func() time.Time
 }
@@ -102,7 +106,7 @@ func New(opts Options) *Registrar {
 		log:    opts.Log,
 		tokenA: ocpi.NewSecret(opts.TokenA),
 	}
-	r.client = client.New(client.Options{HTTP: opts.HTTP, Log: opts.Log, Token: r.tokenB})
+	r.client = client.New(client.Options{HTTP: opts.HTTP, Log: opts.Log, Token: r.tokenB, Faults: opts.Faults})
 	r.routed = r.client.Routed(func() (ocpi.Party, ocpi.Party) {
 		to, _ := r.Partner()
 		return r.Party(), to

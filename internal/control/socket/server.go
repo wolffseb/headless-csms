@@ -18,6 +18,7 @@ import (
 	"github.com/wolffseb/cli-cpms/internal/core"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/cdrs"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/credentials"
+	"github.com/wolffseb/cli-cpms/internal/ocpi/fault"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/push"
 	"github.com/wolffseb/cli-cpms/internal/ocpp"
 	"github.com/wolffseb/cli-cpms/internal/state"
@@ -57,6 +58,9 @@ type Options struct {
 	// CDRs is the CDR sender, supplied with AttachCDRs. Without it, status
 	// says nothing about CDRs.
 	CDRs CDRHealth
+	// Faults is the fault switch, supplied with AttachFaults. Without it the
+	// fault operations are refused.
+	Faults FaultSwitch
 	// UnregisterTimeout bounds OpOCPIUnregister, and must be shorter than the
 	// client's own timeout: a client that gives up first reports a failure
 	// while the server carries on and clears the registration anyway. Zero
@@ -79,6 +83,13 @@ type PushHealth interface {
 // CDRHealth is what the socket needs of the CDR sender.
 type CDRHealth interface {
 	Status() cdrs.Status
+}
+
+// FaultSwitch is what the socket needs of the fault switch.
+type FaultSwitch interface {
+	Arm(mode fault.Mode, module fault.Module, count int) error
+	Clear() int
+	Status() []fault.Armed
 }
 
 // Server answers requests on the socket.
@@ -166,6 +177,9 @@ func (s *Server) AttachOCPI(o OCPIRegistration) { s.opts.OCPI = o }
 // Serve.
 func (s *Server) AttachCDRs(c CDRHealth) { s.opts.CDRs = c }
 
+// AttachFaults supplies the fault switch. Call it before Serve.
+func (s *Server) AttachFaults(f FaultSwitch) { s.opts.Faults = f }
+
 // AttachPush supplies the status push, for the status report. Call it before
 // Serve.
 func (s *Server) AttachPush(p PushHealth) { s.opts.Push = p }
@@ -239,6 +253,38 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 	}
 }
 
+// dispatchFault answers the fault switch operations.
+func (s *Server) dispatchFault(req Request) Response {
+	f := s.opts.Faults
+	if f == nil {
+		return fail(&Error{Code: CodeRefused, Message: "the fault switch is not available: OCPI is not running"})
+	}
+	var cleared int
+	switch req.Op {
+	case OpFaultArm:
+		if req.Fault == nil {
+			return fail(&Error{Code: CodeUsage, Message: "fault_arm needs a fault"})
+		}
+		mode, err := fault.ParseMode(req.Fault.Mode)
+		if err != nil {
+			return fail(&Error{Code: CodeUsage, Message: err.Error()})
+		}
+		module, err := fault.ParseModule(req.Fault.Module)
+		if err != nil {
+			return fail(&Error{Code: CodeUsage, Message: err.Error()})
+		}
+		if err := f.Arm(mode, module, req.Fault.Count); err != nil {
+			return fail(&Error{Code: CodeUsage, Message: err.Error()})
+		}
+		s.log.Warn("the fault switch is armed: the next OCPI messages of a module will be faulty on purpose",
+			"module", string(module), "fault", string(mode), "count", req.Fault.Count)
+	case OpFaultClear:
+		cleared = f.Clear()
+		s.log.Warn("the fault switch was cleared", "messages_still_to_be_faulty", cleared)
+	}
+	return ok(FaultResult{Armed: BuildFaults(f.Status()), Cleared: cleared})
+}
+
 func (s *Server) dispatch(ctx context.Context, req Request) Response {
 	if req.V != Version {
 		return fail(&Error{Code: CodeUsage, Message: fmt.Sprintf(
@@ -265,7 +311,13 @@ func (s *Server) dispatch(ctx context.Context, req Request) Response {
 		if s.opts.CDRs != nil {
 			st.OCPI.CDRs = BuildCDRStatus(s.opts.CDRs.Status())
 		}
+		if s.opts.Faults != nil {
+			st.OCPI.Faults = BuildFaults(s.opts.Faults.Status())
+		}
 		return ok(st)
+
+	case OpFaultArm, OpFaultClear, OpFaultStatus:
+		return s.dispatchFault(req)
 
 	case OpCDRList:
 		all := s.opts.Core.CDRs()

@@ -53,6 +53,13 @@ const (
 	OpCDRResend Op = "cdr_resend"
 	// OpCDRCredit makes the credit CDR of a CDR and queues it.
 	OpCDRCredit Op = "cdr_credit"
+	// OpFaultArm arms the fault switch: the next messages of an OCPI module
+	// go out broken or twice.
+	OpFaultArm Op = "fault_arm"
+	// OpFaultClear disarms the fault switch.
+	OpFaultClear Op = "fault_clear"
+	// OpFaultStatus lists what the fault switch has armed.
+	OpFaultStatus Op = "fault_status"
 )
 
 // Request is one line sent to the socket. Each connection carries exactly
@@ -94,6 +101,16 @@ type Request struct {
 	Profile *Profile `json:"profile,omitempty"`
 	// CDRID names the CDR for cdr_resend and cdr_credit.
 	CDRID string `json:"cdr_id,omitempty"`
+	// Fault is what fault_arm arms.
+	Fault *FaultRequest `json:"fault,omitempty"`
+}
+
+// FaultRequest is what to arm for fault_arm: Mode "broken" or "duplicate"
+// for the next Count messages of Module ("sessions", "cdrs" or "locations").
+type FaultRequest struct {
+	Mode   string `json:"mode"`
+	Module string `json:"module"`
+	Count  int    `json:"count"`
 }
 
 // LimitRequest is a single-limit profile. Exactly one of KW and Amps is set.
@@ -341,6 +358,26 @@ type OCPIStatus struct {
 	// CDRs is how the delivery of CDRs is doing. Nil when the CDR sender is
 	// not running.
 	CDRs *CDRStatus `json:"cdrs,omitempty"`
+	// Faults is what the fault switch has armed; empty, and left out, when
+	// nothing is, which is how cpms always starts.
+	Faults []FaultArmed `json:"faults,omitempty"`
+}
+
+// FaultArmed is one armed fault.
+type FaultArmed struct {
+	Module string `json:"module"`
+	Mode   string `json:"mode"`
+	// Remaining is how many more messages of the module will be faulty, and
+	// Sent how many this arming has made faulty already.
+	Remaining int `json:"remaining"`
+	Sent      int `json:"sent"`
+}
+
+// FaultResult is the result of the fault operations: what is armed now, and,
+// for fault_clear, how many faulty messages were still to come.
+type FaultResult struct {
+	Armed   []FaultArmed `json:"armed"`
+	Cleared int          `json:"cleared,omitempty"`
 }
 
 // CDRStatus is the health of the CDR sender.

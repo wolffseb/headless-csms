@@ -54,6 +54,7 @@ import (
 	"github.com/wolffseb/cli-cpms/internal/ocpi"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/client"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/credentials"
+	"github.com/wolffseb/cli-cpms/internal/ocpi/fault"
 	"github.com/wolffseb/cli-cpms/internal/state"
 )
 
@@ -427,7 +428,7 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 	}
 
 	target := sessionURL(endpoint, cfg, se.ID)
-	rctx := ocpi.WithRouting(ctx, routing(cfg, reg))
+	rctx := fault.WithModule(ocpi.WithRouting(ctx, routing(cfg, reg)), fault.Sessions)
 
 	method := "PATCH"
 	var err error

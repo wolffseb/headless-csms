@@ -30,6 +30,7 @@ import (
 	"github.com/wolffseb/cli-cpms/internal/ocpi"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/client"
 	"github.com/wolffseb/cli-cpms/internal/ocpi/credentials"
+	"github.com/wolffseb/cli-cpms/internal/ocpi/fault"
 	"github.com/wolffseb/cli-cpms/internal/state"
 )
 
@@ -355,7 +356,7 @@ func (w *worker) send(ctx context.Context, retries int) outcome {
 	// still describes the moment it changed.
 	body := payload{Status: evse.Status, LastUpdated: ocpi.FormatDateTime(evse.LastUpdated)}
 
-	_, err := p.opts.Registration.Client().Patch(ctx, target, body)
+	_, err := p.opts.Registration.Client().Patch(fault.WithModule(ctx, fault.Locations), target, body)
 	switch {
 	case err == nil:
 		p.mu.Lock()
