@@ -19,6 +19,9 @@ stations, each with one or more EVSEs, on a single listener.
   station's result to its `response_url`, so a backend can reserve the station over OCPI;
 - **pushes OCPI sessions** to the partner: a `PUT` when a session starts, `PATCH`es with
   `kwh` and charging periods as the meter runs, and a final `PATCH` `COMPLETED`;
+- **sends a CDR** for every finished session, priced with one static tariff, to the partner's
+  CDRs receiver, again and again until it is accepted; `cpms cdr resend` and `cpms cdr credit`
+  re-send and credit one;
 - shows the stations in a **terminal UI** (`cpms run`): select an EVSE, then reserve, start,
   stop, unlock or refresh it with one key;
 - includes a **charge point simulator**, so all of it runs on a laptop without hardware;

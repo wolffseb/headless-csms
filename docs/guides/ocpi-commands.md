@@ -255,7 +255,7 @@ charger's too.
   it holds the EVSE until it expires, and cpms answers `EVSE_OCCUPIED` meanwhile. See
   [`control`](../architecture/overview.md#reservations).
 - Results are not kept across a restart of cpms.
-- No CDRs or tariffs. Sessions are [pushed](ocpi-sessions.md); the Sessions sender interface (`GET`) is not served yet.
+- Sessions are [pushed](ocpi-sessions.md) and [CDRs sent](ocpi-cdrs.md); the Sessions and CDRs sender interfaces (`GET`) are not served yet.
 
 ## Try it without hardware
 
