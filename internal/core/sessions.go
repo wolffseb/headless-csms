@@ -409,7 +409,15 @@ func (s *Service) startSessionLocked(cp *chargePointState, tx *Transaction, res 
 		if rs, ok := s.sessions[reservationSessionID(res.ID)]; ok && rs.Status == SessionReservation {
 			se = rs
 			se.TransactionID, se.EVSEUID, se.ConnectorID = tx.ID, tx.EVSEUID, tx.ConnectorID
-			se.StartedAt, se.MeterStartWh, se.boundaryAt = tx.StartedAt, tx.MeterStart, tx.StartedAt
+			// The station's time of the start. A station whose clock is behind
+			// cpms's, or that stamps whole seconds, can put it before the
+			// reservation, which cpms stamped with its own clock; the session
+			// does not start before it began, so the start does not go back.
+			start := tx.StartedAt
+			if start.Before(se.StartedAt) {
+				start = se.StartedAt
+			}
+			se.StartedAt, se.MeterStartWh, se.boundaryAt = start, tx.MeterStart, start
 			se.Status = SessionActive
 			se.AuthMethod = AuthWhitelist
 			if se.Token == nil && res.Token != nil {

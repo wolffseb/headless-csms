@@ -139,6 +139,27 @@ func TestRedeemedReservationIsTheSameSessionAndGoesOn(t *testing.T) {
 	}
 }
 
+// A station whose clock is behind (or that stamps whole seconds) starts the
+// transaction before the reservation as cpms stamped it: the session does not
+// start before it began, and its first period starts with it.
+func TestRedeemedSessionDoesNotStartBeforeItsReservation(t *testing.T) {
+	t.Parallel()
+	r := newSessionRig(t, statetest.New(t))
+	r.clk.Advance(time.Hour)
+	r.reserveForSession(t, "EVSE-1", "res-H", "TAG-A", time.Hour)
+	reservedAt := r.session(t, "RES-1").StartedAt
+
+	r.svc.StartTransaction(testCP, core.TransactionStart{
+		ID: "5", ConnectorID: 1, IDTag: "TAG-A", MeterStart: 0, At: reservedAt.Add(-3 * time.Second),
+	})
+	r.reading("5", 1, time.Minute, 1500)
+	r.svc.StopTransaction(testCP, "5", 2000, "Local", r.clk.Now().Add(2*time.Minute))
+	se := r.session(t, "RES-1")
+	if !se.StartedAt.Equal(reservedAt) || len(se.Periods) == 0 || !se.Periods[0].Start.Equal(reservedAt) {
+		t.Errorf("start %v, first period %+v, want both at the reservation's %v", se.StartedAt, se.Periods, reservedAt)
+	}
+}
+
 // A reservation that does not result in a charging session ends COMPLETED, with
 // no CDR (a CDR for an unused reservation is a MAY, and nothing here prices it).
 func TestReservationThatEndsUnusedCompletesItsSession(t *testing.T) {
