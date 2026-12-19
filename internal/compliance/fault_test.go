@@ -212,7 +212,7 @@ func TestScenarioFaultBrokenCDR(t *testing.T) {
 	}
 	// cpms never saw the broken copy's answer: the CDR is accepted, at the first
 	// attempt, with no retry.
-	r.waitCDRAccepted()
+	r.waitCDRState(cdr.ID, "accepted")
 	r.requireNoRetry()
 	if n := m.Received(emsp.ModCDRs, http.MethodPost); n != 2 {
 		t.Errorf("%d POSTs, want the broken copy and the real CDR", n)
@@ -227,7 +227,7 @@ func TestScenarioFaultDuplicateCDR(t *testing.T) {
 	r := newRig(t, withTariff)
 	m := r.emsp
 	r.mustCLI("fault", "arm", "duplicate", "--module", "cdrs")
-	r.chargeAndStop("ref-FAULT-4")
+	id := r.chargeAndStop("ref-FAULT-4")
 	m.WaitForCDR(t, 15*time.Second, func(emsp.CDRRecord) bool { return true })
 	m.WaitFor(t, "the duplicate CDR", 15*time.Second, func() bool { return len(m.Violations()) > 0 })
 
@@ -238,7 +238,7 @@ func TestScenarioFaultDuplicateCDR(t *testing.T) {
 	if n := len(m.CDRs()); n != 1 {
 		t.Errorf("%d CDRs at the mock, want 1", n)
 	}
-	r.waitCDRAccepted()
+	r.waitCDRState(id, "accepted")
 }
 
 // Scenario: a broken EVSE status. mod_locations.asciidoc § Status enum: the
@@ -282,7 +282,7 @@ func TestScenarioFaultOffByDefaultAndCleared(t *testing.T) {
 
 	id := r.chargeAndStop("ref-FAULT-5")
 	m.WaitForCDR(t, 15*time.Second, func(emsp.CDRRecord) bool { return true })
-	r.waitCDRAccepted()
+	r.waitCDRState(id, "accepted")
 
 	if n := m.Received(emsp.ModCDRs, http.MethodPost); n != 1 {
 		t.Errorf("%d CDR POSTs, want 1", n)

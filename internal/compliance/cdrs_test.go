@@ -1,6 +1,7 @@
 package compliance_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -91,19 +92,30 @@ func TestScenarioCDRAfterASession(t *testing.T) {
 	if n := len(m.CDRs()); n != 1 {
 		t.Errorf("%d CDRs, want 1", n)
 	}
-	r.waitCDRAccepted()
+	// The mock has the CDR as soon as cpms is answered; cpms notes it a moment
+	// later.
+	r.waitCDRState(cdr.ID, "accepted")
 }
 
-// waitCDRAccepted waits until `cpms cdr list` shows the (only) CDR as
-// accepted. The mock has a CDR as soon as cpms is answered; cpms notes the
-// answer a moment later, and until then a resend is refused ("still being
-// sent") and a credit too ("not accepted by the partner").
-func (r *rig) waitCDRAccepted() {
+// waitCDRState polls `cpms cdr list --json` until the CDR is in the state.
+// What the mock has received says nothing about what cpms has recorded.
+func (r *rig) waitCDRState(id, state string) {
 	r.t.Helper()
+	var last string
 	deadline := time.Now().Add(10 * time.Second)
-	for !strings.Contains(r.mustCLI("cdr", "list"), "accepted") {
+	for {
+		last = r.mustCLI("cdr", "list", "--json")
+		var list socket.CDRListResult
+		if err := json.Unmarshal([]byte(last), &list); err != nil {
+			r.t.Fatalf("decoding cdr list --json: %v", err)
+		}
+		for _, c := range list.CDRs {
+			if c.ID == id && c.State == state {
+				return
+			}
+		}
 		if time.Now().After(deadline) {
-			r.t.Fatalf("cpms does not list the CDR as accepted:\n%s", r.mustCLI("cdr", "list"))
+			r.t.Fatalf("cpms does not list CDR %s as %s:\n%s", id, state, last)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -299,18 +311,21 @@ func TestScenarioCDRResendAndCredit(t *testing.T) {
 	r.chargeAndStop("ref-CDR-5")
 	orig := m.WaitForCDR(t, 15*time.Second, func(emsp.CDRRecord) bool { return true })
 	id := orig.ID
-	r.waitCDRAccepted()
 
+	// The mock has the CDR as soon as it has answered; cpms notes "accepted"
+	// only after it has read the answer, and refuses to resend or credit a CDR
+	// it still counts as being sent. So the scenario waits on cpms's own state.
+	r.waitCDRState(id, "accepted")
 	r.mustCLI("cdr", "resend", id)
 	m.WaitFor(t, "the resent CDR", 15*time.Second, func() bool { return m.Received(emsp.ModCDRs, http.MethodPost) >= 2 })
 	dup := m.Consume(func(v emsp.Violation) bool { return v.Kind == emsp.Duplicate && v.Module == emsp.ModCDRs })
 	if len(dup) != 1 {
 		t.Fatalf("%d duplicate violations after a resend, want 1: %v", len(dup), m.Violations())
 	}
-	// The resend is pending until cpms has the second answer, and only an
-	// accepted CDR can be credited.
-	r.waitCDRAccepted()
 
+	// The resend is delivered once cpms says so (it was pending from the
+	// moment it was queued).
+	r.waitCDRState(id, "accepted")
 	r.mustCLI("cdr", "credit", id)
 	credit := m.WaitForCDR(t, 15*time.Second, func(c emsp.CDRRecord) bool { return c.Body["credit"] == true })
 	if credit.Body["credit_reference_id"] != id || credit.ID != id+"-C" {

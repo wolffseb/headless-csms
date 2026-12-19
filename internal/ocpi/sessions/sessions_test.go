@@ -692,3 +692,46 @@ func TestShutdownCancelsARequestInFlight(t *testing.T) {
 		t.Errorf("a cancelled request was retried")
 	}
 }
+
+// credentials.asciidoc § DELETE Method: "Both parties must end any automated
+// communication." A session request on the wire when the partner unregisters
+// is cancelled, not retried, and no error.
+func TestUnregisterCancelsARequestInFlight(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.register()
+	entered := make(chan struct{}, 1)
+	cancelled := make(chan struct{})
+	r.emsp.mu.Lock()
+	r.emsp.hold = func(ctx context.Context) {
+		entered <- struct{}{}
+		select {
+		case <-ctx.Done():
+			close(cancelled)
+		case <-time.After(5 * time.Second):
+		}
+	}
+	r.emsp.mu.Unlock()
+	r.startSession(0, "1", "", 0)
+	r.flush()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the PUT never arrived")
+	}
+	r.unregister()
+	select {
+	case <-cancelled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the request on the wire was not cancelled by the unregistration")
+	}
+	if r.sender.Status().LastError != "" {
+		t.Errorf("a cancelled request was recorded as an error: %q", r.sender.Status().LastError)
+	}
+	if len(r.backoffCalls()) != 0 {
+		t.Errorf("a cancelled request was retried")
+	}
+	if n := len(r.emsp.got()); n != 1 {
+		t.Errorf("%d requests, want the one that was on the wire", n)
+	}
+}
