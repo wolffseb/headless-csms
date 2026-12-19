@@ -451,8 +451,15 @@ func (r *rig) startSession(evse int, txID, ref string, meterStart int) string {
 // clock's time.
 func (r *rig) reading(evse int, txID string, wh int) {
 	r.t.Helper()
+	r.readingAt(evse, txID, wh, r.clk.Now())
+}
+
+// readingAt is a reading taken at a time of the test's choosing, for a burst
+// that must stay inside one debounce window without moving the clock.
+func (r *rig) readingAt(evse int, txID string, wh int, at time.Time) {
+	r.t.Helper()
 	r.core.RecordMeterValues(r.cp(), r.cfg.Location.EVSEs[evse].OCPPConnectorID, txID,
-		core.MeterReading{At: r.clk.Now(), EnergyWh: &wh})
+		core.MeterReading{At: at, EnergyWh: &wh})
 }
 
 func (r *rig) stop(txID string, meterStop int) {
@@ -489,6 +496,14 @@ func (r *rig) flush() {
 	// them, so that what is sent is one send for all of them.
 	r.settle()
 	r.clk.Advance(r.debounce)
+}
+
+// idle waits until the sender's worker has finished the change whose timer
+// fired and has nothing pending: no timer, no send under way. Only for a flow
+// that ends in nothing; after a failed send the backoff keeps it pending.
+func (r *rig) idle() {
+	r.t.Helper()
+	eventually(r.t, "the sender to be idle", func() bool { return r.sender.Status().Pending == 0 })
 }
 
 // quiet fails if the sender arms a timer or sends something within a moment:
