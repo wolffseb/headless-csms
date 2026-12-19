@@ -118,6 +118,20 @@ A response that is not `ACCEPTED` has `timeout: 0`: no result is coming.
     The spec makes `evse_uid` optional here, and so does cpms: it picks the first
     `AVAILABLE` EVSE. Name the EVSE if the order of `location.evses` is not what you want.
 
+!!! note "`START_SESSION` on an EVSE that already has a session"
+    cpms answers the command `ACCEPTED` and posts the result **`EVSE_OCCUPIED`** ("EVSE is
+    currently occupied, another session is ongoing. Cannot start a new session"); no
+    `RemoteStartTransaction` goes out, so there is no second Session and no second CDR, and the
+    command's `authorization_reference` does not reach the running session. Busy means cpms holds
+    an active transaction on the EVSE and the station does not report the connector `AVAILABLE`
+    (a session cpms still holds for a station that restarted as new is not running; the start
+    goes out, and the new transaction ends the old one). The specification allows two readings,
+    `REJECTED` in the response ("rejected by the CPO") or `EVSE_OCCUPIED` in the result; the
+    result type is the one written for this case, and an EVSE with a reservation already
+    gets it, so cpms takes it. A token that is not known to cpms is never a reason to refuse a
+    `START_SESSION`: "the CPO SHALL NOT check the validity of the Token provided before sending
+    the request to the Charge Point".
+
 !!! note "`START_SESSION` on an EVSE reserved for another tag"
     cpms does not check reservations before it passes a `START_SESSION` on, so naming an EVSE
     that is reserved for another tag is answered `ACCEPTED` like any other. The station then
@@ -135,6 +149,7 @@ Everything else is `ACCEPTED`, and the command then runs in the background. Its 
 | The station accepted | `ACCEPTED` |
 | `Rejected` | `REJECTED` |
 | `Occupied`, or cpms already holds a reservation on the EVSE | `EVSE_OCCUPIED` |
+| `START_SESSION` for an EVSE with a session running (nothing is sent to the station) | `EVSE_OCCUPIED` |
 | `Faulted` or `Unavailable` | `EVSE_INOPERATIVE` |
 | `UnlockFailed` | `FAILED` |
 | `NotSupported`, `NotImplemented`, or a CALLERROR saying so | `NOT_SUPPORTED` |

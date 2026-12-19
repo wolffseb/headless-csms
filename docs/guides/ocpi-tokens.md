@@ -139,7 +139,9 @@ A tag cpms accepts for another reason that is also a pushed token names it the s
 
 ## Real-time authorization
 
-A card nobody here vouches for is asked about at the partner, while the station waits. This is
+A card nobody here vouches for is asked about at the partner, while the station waits. (So is
+a tag given to [`cpms start --tag`](../reference/cli.md#cpms-start): the start is refused, with
+nothing sent, unless the partner allows it.) This is
 the **Sender** interface of the Tokens module, and cpms is its client:
 
 ```
