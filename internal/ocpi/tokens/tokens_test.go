@@ -510,12 +510,15 @@ func TestInvalidPatchesChangeNothing(t *testing.T) {
 // transport_and_format.asciidoc, "PATCH": "In case a PATCH request fails, the
 // client is expected to call the GET method ... If the object doesn't exist,
 // the client should do a PUT." So a PATCH of a Token we do not have is a 404
-// with 2004 (Unknown Token), the same answer GET gives, and creates nothing.
+// with 2004 (Unknown Token), and creates nothing. The HTTP status is 200: the
+// spec has the 404 for a GET ("when the resource does NOT exist, the server
+// SHOULD return a HTTP 404"), and "an HTTP error status code MUST NOT be
+// returned" to a request that reached the OCPI layer (status_codes.asciidoc).
 func TestPatchOfAnUnknownTokenIs404(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.do(http.MethodPatch, tokenURL, map[string]any{"valid": false, "last_updated": "2026-12-11T08:00:00Z"}).
-		wantOCPI(t, "PATCH", http.StatusNotFound, 2004)
+		wantOCPI(t, "PATCH", http.StatusOK, 2004)
 	if len(h.core.Tokens()) != 0 {
 		t.Error("a PATCH created a token")
 	}
