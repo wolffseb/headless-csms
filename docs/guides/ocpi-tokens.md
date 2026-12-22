@@ -179,7 +179,8 @@ top of this.
 The `ALLOWED` is held for **two minutes** and is for **one session**: the `StartTransaction` that
 follows the `Authorize` is let through without a second request, and the session it starts has
 what the answer said. The same card starting another session asks the partner again, so every
-session has its token; for the rest of the window the card still stops that session. The session
+session has its token; for the rest of the window an `Authorize` with the card is still answered `Accepted` (with an
+expiry of now), which is how the card stops its session. The session
 has:
 
 - `cdr_token` is the answer's `token` (`country_code`, `party_id`, `uid`, `type`, `contract_id`).

@@ -25,6 +25,11 @@ func (s *Service) AuthoriseTag(tag string, ttl time.Duration) {
 			delete(s.tagGrants, k)
 		}
 	}
+	for k, t := range s.stopTags {
+		if !t.After(now) {
+			delete(s.stopTags, k)
+		}
+	}
 	if until.After(s.tagGrants[key]) {
 		s.tagGrants[key] = until
 	}

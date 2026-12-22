@@ -354,7 +354,9 @@ func (s *Service) takeGrantLocked(tag, evseUID string) (Authorization, bool) {
 	// start, so the next one asks the partner again (ENG-928). The rest of its
 	// window only lets the card stop that session (see AuthorizeTag).
 	key := strings.ToLower(tag)
-	s.stopTags[key] = s.tagGrants[key]
+	if end := s.tagGrants[key]; end.After(s.stopTags[key]) {
+		s.stopTags[key] = end
+	}
 	delete(s.tagGrants, key)
 	return a, true
 }
