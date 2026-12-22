@@ -527,3 +527,77 @@ func TestRefusedTransactionsAreCapped(t *testing.T) {
 		t.Error("the oldest was kept")
 	}
 }
+
+// withCDRConfig makes the rig's config one a CDR can be sealed from.
+func withCDRConfig(c *config.Config) {
+	chargers, auth := c.Chargers, c.Auth
+	*c = *cdrConfig()
+	c.Chargers, c.Auth = chargers, auth
+}
+
+// ENG-928: an ALLOWED answer is for one session. The first start uses up the
+// grant that holds the token, so the same card starting a second session
+// within RealTimeGrantWindow must be asked about again: otherwise the session
+// has no token, and no Session and no CDR reach the partner. Evidence: a
+// session started 44 s after the approval for the one before.
+func TestASecondSessionWithTheSameCardAsksThePartnerAgain(t *testing.T) {
+	t.Parallel()
+	r := newAuthRig(t, withCDRConfig)
+	r.partner.answer = allowed("")
+
+	if ok, _ := r.authorize(1, "CARD-1"); !ok {
+		t.Fatal("the first start was refused")
+	}
+	r.start("1", 1, "CARD-1", 0)
+	r.reading("1", 1, 10*time.Second, 500)
+	r.clk.Advance(20 * time.Second)
+	r.svc.StopTransaction(testCP, "1", 1000, "Local", r.clk.Now())
+
+	r.clk.Advance(24 * time.Second) // 44 s after the first approval
+	if ok, _ := r.authorize(1, "CARD-1"); !ok {
+		t.Fatal("the second start was refused")
+	}
+	r.start("2", 1, "CARD-1", 1000)
+	r.reading("2", 1, 10*time.Second, 1500)
+	r.clk.Advance(20 * time.Second)
+	r.svc.StopTransaction(testCP, "2", 2000, "Local", r.clk.Now())
+
+	if n := r.partner.count(); n != 2 {
+		t.Errorf("the partner was asked %d times, want 2: one per session", n)
+	}
+	want := emspToken
+	want.UID = "CARD-1"
+	for _, id := range []string{"1", "2"} {
+		if se := r.session(t, id); se.Token == nil || *se.Token != want || se.AuthMethod != core.AuthRequest {
+			t.Errorf("session %s = token %+v, method %s; want %+v, AUTH_REQUEST", id, se.Token, se.AuthMethod, want)
+		}
+		if _, ok := r.svc.CDR(id); !ok {
+			t.Errorf("session %s has no CDR", id)
+		}
+	}
+	if n := len(r.svc.CDRs()); n != 2 {
+		t.Errorf("%d CDRs, want 2", n)
+	}
+}
+
+// ENG-928: stopping a session with the card is an Authorize for it, and it
+// still works within the window after the start used up the grant.
+func TestStoppingWithTheCardWithinTheWindowStillWorks(t *testing.T) {
+	t.Parallel()
+	r := newAuthRig(t, withCDRConfig)
+	r.partner.answer = allowed("")
+
+	if ok, _ := r.authorize(1, "CARD-1"); !ok {
+		t.Fatal("the start was refused")
+	}
+	r.start("1", 1, "CARD-1", 0)
+	r.clk.Advance(30 * time.Second)
+
+	if ok, _ := r.authorize(0, "CARD-1"); !ok {
+		t.Error("the card was refused when it was held against the reader to stop")
+	}
+	r.svc.StopTransaction(testCP, "1", 500, "Local", r.clk.Now())
+	if _, ok := r.svc.CDR("1"); !ok {
+		t.Error("the stopped session has no CDR")
+	}
+}
