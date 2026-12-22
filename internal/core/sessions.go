@@ -350,6 +350,14 @@ func (s *Service) takeGrantLocked(tag, evseUID string) (Authorization, bool) {
 	}
 	a := s.grants[best].Authorization
 	s.grants = append(s.grants[:best], s.grants[best+1:]...)
+	// The grant was for this one session: the tag is no longer accepted for a
+	// start, so the next one asks the partner again (ENG-928). The rest of its
+	// window only lets the card stop that session (see AuthorizeTag).
+	key := strings.ToLower(tag)
+	if end := s.tagGrants[key]; end.After(s.stopTags[key]) {
+		s.stopTags[key] = end
+	}
+	delete(s.tagGrants, key)
 	return a, true
 }
 

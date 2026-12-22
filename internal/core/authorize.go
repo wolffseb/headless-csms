@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/wolffseb/cli-cpms/internal/config"
@@ -103,6 +104,11 @@ func (s *Service) SetRealTimeAuthorizer(a RealTimeAuthorizer) {
 func (s *Service) AuthorizeTag(ctx context.Context, cpID string, connectorID int, tag string) (ok bool, until time.Time) {
 	if ok, until = s.TagAuthorisation(tag); ok {
 		return ok, until
+	}
+	// The card held against the reader to stop the session it started:
+	// accepted, but only until now, so the station's cache cannot start another.
+	if connectorID == 0 && s.stopsASession(tag) {
+		return true, s.now()
 	}
 
 	s.mu.RLock()
@@ -215,4 +221,12 @@ func (s *Service) RefuseTransaction(cpID string, t TransactionStart) {
 		}
 		delete(cp.transactions, oldest.ID)
 	}
+}
+
+// stopsASession reports whether tag started a session with a grant whose
+// window has not ended.
+func (s *Service) stopsASession(tag string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.stopTags[strings.ToLower(tag)].After(s.now())
 }

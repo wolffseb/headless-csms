@@ -132,7 +132,8 @@ with what reference it was authorised. They are taken, later steps replacing ear
 2. A **`START_SESSION`** for the tag on the EVSE, or any other eMSP authorization for it
    (a [real-time authorization](ocpi-tokens.md#real-time-authorization) uses the same hook, with
    `AUTH_REQUEST`; it holds for two minutes instead of 15): its token, its reference if it gave
-   one, and its method. Within 15 minutes, used once. OCPP 1.6 has no id that ties a remote
+   one, and its method. Within 15 minutes, used once: the session that takes it up uses the tag up for starting, so the
+   next start with it asks the eMSP again (an `Authorize` with the card is still accepted until the window ends, to stop it). OCPP 1.6 has no id that ties a remote
    start to its `StartTransaction`, so tag and EVSE are what is matched.
 3. If neither named a token, the **token the eMSP pushed** for the tag ([Tokens](ocpi-tokens.md)):
    an RFID token whose `uid` is the tag, as `cdr_token`, with `auth_method` `WHITELIST`
