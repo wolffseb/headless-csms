@@ -216,6 +216,10 @@ type Service struct {
 	// tagGrants are the tags an OCPI START_SESSION vouched for, lowercased,
 	// and until when (see tags.go). In memory only: the window is minutes.
 	tagGrants map[string]time.Time
+	// stopTags are the tags whose START_SESSION or real-time grant a session
+	// took up, lowercased, with the end of the grant's window: they may only
+	// stop that session.
+	stopTags map[string]time.Time
 	// sessions are the OCPI sessions by id, active and completed (see
 	// sessions.go); sessionByTx finds one by charge point and transaction.
 	sessions    map[string]*Session
@@ -309,6 +313,7 @@ func New(cfg *config.Config, opts ...Option) *Service {
 		cps:               make(map[string]*chargePointState),
 		reservations:      make(map[int]*reservation),
 		tagGrants:         make(map[string]time.Time),
+		stopTags:          make(map[string]time.Time),
 		sessions:          make(map[string]*Session),
 		sessionByTx:       make(map[string]string),
 		tokens:            make(map[TokenKey]*Token),
